@@ -384,6 +384,11 @@ public class CleanAssets {
                 return R.drawable.ic_clean_hbomax;
             case "com.apple.atve.androidtv.appletv":
                 return R.drawable.ic_brand_appletv;
+            case "org.jellyfin.androidtv":
+            case "org.jellyfin.mobile":
+                return R.drawable.ic_clean_jellyfin;
+            case "org.xbmc.kodi":
+                return R.drawable.ic_clean_kodi;
             default:
                 return 0;
         }

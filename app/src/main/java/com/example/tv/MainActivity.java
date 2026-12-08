@@ -434,6 +434,8 @@ public class MainActivity extends Activity {
         BRAND_TO_PACKAGE.put("disneyplus", "com.disney.disneyplus");
         BRAND_TO_PACKAGE.put("disney", "com.disney.disneyplus");
         BRAND_TO_PACKAGE.put("primevideo", "com.amazon.amazonvideo.livingroom");
+        BRAND_TO_PACKAGE.put("jellyfin", "org.jellyfin.androidtv");
+        BRAND_TO_PACKAGE.put("kodi", "org.xbmc.kodi");
     }
 
     public void handleLaunch(String target) {
