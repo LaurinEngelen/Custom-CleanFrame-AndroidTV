@@ -56,17 +56,17 @@ class SnowlightScene : AsciiScene {
         val halo = exp(-(dist * dist) / (2.0 * 0.13 * 0.13)) * 0.86
         val glow = AsciiMath.clamp01((halo + coneMask * 0.64) * pulse)
 
-        // Slow, gentle 4-layer snowfall
+        // Slow, gentle 4-layer vertical snowfall with subtle sway (no timeSec*drift runaway)
         var snow = 0.0
         for (layer in 0 until 4) {
-            val fallSpeed = 0.022 + layer * 0.011
-            val drift = windGust * (1.0 + layer * 0.3) +
-                sin(timeSec * 0.28 + layer * 2.1 + ny * 3.8) * 0.012
+            val fallSpeed = 0.032 + layer * 0.014
+            val sway = sin(timeSec * 0.45 + layer * 2.1 + ny * 4.5) * 0.008 +
+                windGust * 0.35
             val scaleX = 0.95 + layer * 0.22
             val scaleY = 0.95 + layer * 0.22
 
-            val sc = ((nx - timeSec * drift) * cols * scaleX).toInt()
-            val sr = ((ny - timeSec * fallSpeed) * rows * scaleY).toInt()
+            val sc = kotlin.math.floor((nx - sway) * cols * scaleX).toInt()
+            val sr = kotlin.math.floor((ny - timeSec * fallSpeed) * rows * scaleY).toInt()
             val cellSeed = AsciiMath.hash2D(sc, sr, seed = 101 + layer * 31)
             val threshold = 0.950 - layer * 0.008
             if (cellSeed > threshold) {
