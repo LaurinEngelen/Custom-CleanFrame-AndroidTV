@@ -426,6 +426,103 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final String ASCII_DREAM_SERVICE_NAME = "AsciiDreamService";
+    private static final String ASCII_DREAM_COMPONENT = "com.example.tv/com.example.tv.AsciiDreamService";
+    private static final String PREF_SCREENSAVER_DEFAULT = "cleanframe_default_dream_component";
+
+    public String getActiveScreensaverMode() {
+        try {
+            String current = Settings.Secure.getString(getContentResolver(), "screensaver_components");
+            if (current != null && current.contains(ASCII_DREAM_SERVICE_NAME)) {
+                return "ascii";
+            }
+        } catch (Throwable ignored) {}
+        return "google";
+    }
+
+    public void setScreensaverMode(String mode) {
+        android.content.SharedPreferences prefs = getSharedPreferences("CleanFramePrefs", MODE_PRIVATE);
+        try {
+            String current = Settings.Secure.getString(getContentResolver(), "screensaver_components");
+            if (current != null && !current.isEmpty() && !current.contains(ASCII_DREAM_SERVICE_NAME)) {
+                prefs.edit().putString(PREF_SCREENSAVER_DEFAULT, current).apply();
+            }
+        } catch (Throwable ignored) {}
+
+        String targetComponent;
+        if ("ascii".equals(mode)) {
+            targetComponent = ASCII_DREAM_COMPONENT;
+        } else {
+            targetComponent = prefs.getString(PREF_SCREENSAVER_DEFAULT, null);
+            if (targetComponent == null || targetComponent.isEmpty() || targetComponent.contains(ASCII_DREAM_SERVICE_NAME)) {
+                targetComponent = findSystemDefaultDreamComponent();
+            }
+        }
+
+        if (targetComponent == null || targetComponent.isEmpty()) {
+            openDreamSettings();
+            return;
+        }
+
+        try {
+            Settings.Secure.putString(getContentResolver(), "screensaver_components", targetComponent);
+            Settings.Secure.putInt(getContentResolver(), "screensaver_enabled", 1);
+            String label = "ascii".equals(mode) ? "ASCII Art (CleanFrame)" : "Google TV Standard";
+            android.widget.Toast.makeText(this, "Bildschirmschoner: " + label, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (SecurityException se) {
+            android.widget.Toast.makeText(
+                    this,
+                    "Direktwechsel benötigt ADB-Recht (WRITE_SECURE_SETTINGS) — öffne TV-Auswahl.",
+                    android.widget.Toast.LENGTH_LONG
+            ).show();
+            openDreamSettings();
+        } catch (Throwable t) {
+            openDreamSettings();
+        }
+    }
+
+    private String findSystemDefaultDreamComponent() {
+        try {
+            Intent query = new Intent("android.service.dreams.DreamService");
+            java.util.List<android.content.pm.ResolveInfo> services = getPackageManager().queryIntentServices(query, 0);
+            String fallback = null;
+            for (android.content.pm.ResolveInfo ri : services) {
+                if (ri.serviceInfo == null) continue;
+                String pkg = ri.serviceInfo.packageName;
+                String name = ri.serviceInfo.name;
+                if (name != null && name.contains(ASCII_DREAM_SERVICE_NAME)) continue;
+                String comp = pkg + "/" + name;
+                if (pkg.contains("backdrop") || pkg.contains("google")) {
+                    return comp;
+                }
+                if (fallback == null) {
+                    fallback = comp;
+                }
+            }
+            return fallback;
+        } catch (Throwable ignored) {}
+        return "com.google.android.backdrop/.Backdrop";
+    }
+
+    public void openDreamSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_DREAM_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable t) {
+            openAndroidSettings();
+        }
+    }
+
+    public void openAsciiDreamSettings() {
+        try {
+            Intent intent = new Intent(this, AsciiPreviewActivity.class);
+            startActivity(intent);
+        } catch (Throwable t) {
+            android.widget.Toast.makeText(this, "Vorschau konnte nicht gestartet werden.", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private static final Map<String, String> BRAND_TO_PACKAGE = new HashMap<>();
     static {
         BRAND_TO_PACKAGE.put("netflix", "com.netflix.ninja");

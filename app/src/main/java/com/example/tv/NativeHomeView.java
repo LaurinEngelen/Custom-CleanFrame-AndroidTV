@@ -1174,10 +1174,15 @@ public class NativeHomeView extends View {
         String appsCount = config.homeApps.size() + " Apps (Hinzufügen / Entfernen)";
         String spotStatus = ("on".equals(config.spotifywidget) ? "Aktiv" : "Aus")
                 + " · " + config.spotWidth + "px · " + config.spotScale + "% · Pos " + config.spotPosX + "%/" + config.spotPosY + "%";
+        boolean asciiActive = "ascii".equals(activity.getActiveScreensaverMode());
+        com.example.tv.ascii.DreamSettings asciiCfg = com.example.tv.ascii.DreamPreferences.load(activity);
+        String asciiStatus = (asciiActive ? "ASCII Art aktiv" : "Google TV Standard")
+                + " · 12 Szenen · " + Math.round(asciiCfg.getBrightness() * 100f) + "%";
         String ramStatus = activity.getRamStatusText();
 
         return new String[][]{
                 {"background", "Hintergrund & Uhrzeit", wallLabel},
+                {"ascii", "ASCII Bildschirmschoner", asciiStatus},
                 {"focus", "Dock", dockLabel},
                 {"spotify", "Spotify „Gerade läuft“", spotStatus},
                 {"editor", "Apps auf dem Homescreen", appsCount},
@@ -1377,6 +1382,9 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("Spotify Screensaver-Sperre", "spotifyscreensaver",
                     new String[]{"on", "off"},
                     new String[]{"Aktiv (Bildschirm bleibt an bei Musik)", "Aus (Normaler Screensaver)"}));
+            list.add(new DetailRowSpec("Bildschirmschoner (Standby)", "action.screensaver",
+                    new String[]{"ascii", "google"},
+                    new String[]{"ASCII Art (CleanFrame)", "Google TV Standard"}));
             list.add(new DetailRowSpec("Dauerhafter Standard-Launcher (Home-Taste)", "action.default",
                     new String[]{"clean", "system"},
                     new String[]{
@@ -1398,6 +1406,31 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("System", "action.tvsettings",
                     new String[]{"open"},
                     new String[]{"Android TV Systemeinstellungen öffnen"}));
+        } else if ("ascii".equals(group)) {
+            list.add(new DetailRowSpec("Bildschirmschoner (Standby)", "action.screensaver",
+                    new String[]{"ascii", "google"},
+                    new String[]{"ASCII Art (CleanFrame)", "Google TV Standard"}));
+            list.add(new DetailRowSpec("Live-Vorschau", "action.asciisettings",
+                    new String[]{"open"},
+                    new String[]{"ASCII Art Vorschau starten"}));
+            list.add(new DetailRowSpec("Helligkeit im Standby", "ascii.brightness",
+                    new String[]{"55", "70", "85", "100", "120"},
+                    new String[]{"55%", "70%", "85%", "100%", "120%"}));
+            list.add(new DetailRowSpec("Bewegungstempo", "ascii.speed",
+                    new String[]{"slow", "calm", "normal"},
+                    new String[]{"Sehr ruhig", "Ruhig", "Normal"}));
+            list.add(new DetailRowSpec("Szenenwechsel (12 Szenen)", "ascii.duration",
+                    new String[]{"30", "45", "60", "90"},
+                    new String[]{"30 Sek.", "45 Sek.", "60 Sek.", "90 Sek."}));
+            list.add(new DetailRowSpec("Uhrzeit & Datum", "ascii.clock",
+                    new String[]{"on", "off"},
+                    new String[]{"An", "Aus"}));
+            list.add(new DetailRowSpec("Uhrzeit-Größe", "ascii.clockscale",
+                    new String[]{"75", "100", "125", "150"},
+                    new String[]{"75%", "100%", "125%", "150%"}));
+            list.add(new DetailRowSpec("Uhrzeit-Position", "ascii.clockpos",
+                    new String[]{"tl", "tr", "bl", "br"},
+                    new String[]{"Oben Links", "Oben Rechts", "Unten Links", "Unten Rechts"}));
         } else if ("spotify".equals(group)) {
             list.add(new DetailRowSpec("Spotify „Gerade läuft“ auf Homescreen", "spotifywidget",
                     new String[]{"on", "off"},
@@ -1445,6 +1478,8 @@ public class NativeHomeView extends View {
         if ("spotifywidget".equals(axis)) return config.spotifywidget;
         if ("spotglass".equals(axis)) return config.spotglass;
         if ("action.default".equals(axis)) return activity.isDefaultLauncher() ? "clean" : "system";
+        if ("action.screensaver".equals(axis)) return activity.getActiveScreensaverMode();
+        if (axis != null && axis.startsWith("ascii.")) return com.example.tv.ascii.DreamPreferences.getAxisValue(activity, axis);
         return "";
     }
 
@@ -1483,6 +1518,9 @@ public class NativeHomeView extends View {
         else if ("spotifyscreensaver".equals(axis)) config.spotifyscreensaver = val;
         else if ("spotifywidget".equals(axis)) config.spotifywidget = val;
         else if ("spotglass".equals(axis)) config.spotglass = val;
+        else if (axis != null && axis.startsWith("ascii.")) {
+            com.example.tv.ascii.DreamPreferences.setAxisValue(activity, axis, val);
+        }
         cachedDockBgKey = "";
         config.save(activity);
     }
@@ -2165,6 +2203,10 @@ public class NativeHomeView extends View {
                     activity.handleLaunch(val);
                 } else if ("action.default".equals(spec.axis)) {
                     activity.setDefaultLauncher(val);
+                } else if ("action.screensaver".equals(spec.axis)) {
+                    activity.setScreensaverMode(val);
+                } else if ("action.asciisettings".equals(spec.axis)) {
+                    activity.openAsciiDreamSettings();
                 } else if ("action.tvsettings".equals(spec.axis)) {
                     activity.openAndroidSettings();
                 } else {

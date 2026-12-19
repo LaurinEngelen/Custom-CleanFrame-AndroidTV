@@ -1,0 +1,428 @@
+package com.example.tv.ascii
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import com.example.tv.ascii.scenes.AuroraFlowScene
+import com.example.tv.ascii.scenes.BeachSunsetScene
+import com.example.tv.ascii.scenes.CampfireForestScene
+import com.example.tv.ascii.scenes.ForestScene
+import com.example.tv.ascii.scenes.KoiScene
+import com.example.tv.ascii.scenes.MountainPanoramaScene
+import com.example.tv.ascii.scenes.NightHarborScene
+import com.example.tv.ascii.scenes.PineCanopyScene
+import com.example.tv.ascii.scenes.RainWindowScene
+import com.example.tv.ascii.scenes.SakuraScene
+import com.example.tv.ascii.scenes.SnowlightScene
+import com.example.tv.ascii.scenes.WavesScene
+import java.text.SimpleDateFormat
+import java.util.Arrays
+import java.util.Date
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+
+/**
+ * High-FPS, high-detail SurfaceView ASCII renderer using a pre-rasterized
+ * glyph alpha-mask blitter (~176 columns at up to 60 FPS on TV hardware).
+ */
+class AsciiDreamView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : SurfaceView(context, attrs), SurfaceHolder.Callback {
+
+    private val scenes: List<AsciiScene> = listOf(
+        WavesScene(),
+        KoiScene(),
+        BeachSunsetScene(),
+        MountainPanoramaScene(),
+        SakuraScene(),
+        SnowlightScene(),
+        AuroraFlowScene(),
+        NightHarborScene(),
+        CampfireForestScene(),
+        ForestScene(),
+        PineCanopyScene(),
+        RainWindowScene()
+    )
+
+    @Volatile
+    private var settings = DreamPreferences.load(context)
+
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+        color = Color.WHITE
+        isSubpixelText = true
+        hinting = Paint.HINTING_ON
+    }
+
+    private val outfitTypeface: Typeface = try {
+        context.resources.getFont(com.example.tv.R.font.outfit)
+    } catch (_: Throwable) {
+        Typeface.SANS_SERIF
+    }
+
+    private val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = outfitTypeface
+        textAlign = Paint.Align.RIGHT
+        isSubpixelText = true
+        letterSpacing = -0.02f
+        color = Color.argb(230, 240, 244, 248)
+        setShadowLayer(12f, 0f, 3f, 0x99080A0E.toInt())
+    }
+
+    private val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = outfitTypeface
+        textAlign = Paint.Align.RIGHT
+        isSubpixelText = true
+        color = Color.argb(175, 180, 192, 208)
+        setShadowLayer(8f, 0f, 2f, 0x88080A0E.toInt())
+    }
+
+    private val sampleA = CellSample()
+    private val sampleB = CellSample()
+
+    private val bufferLock = Any()
+    private var bufWidth = 0
+    private var bufHeight = 0
+    private var frameBitmap: Bitmap? = null
+    private var framePixels: IntArray = IntArray(0)
+
+    private var glyphW = 10
+    private var glyphH = 16
+    private var glyphMasks: Array<ByteArray?> = arrayOfNulls(95) // ASCII 32..126
+
+    private var cols = 176
+    private var rows = 62
+    private var startOffsetX = 0
+    private var startOffsetY = 0
+
+    private var surfaceReady = false
+    private var shouldRun = false
+    private var renderThread: Thread? = null
+
+    private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+    private val dateFormat = SimpleDateFormat("EEE, d. MMM", Locale.GERMAN)
+    private val dateObj = Date()
+
+    // Target 60 FPS
+    private val frameIntervalMs = 16L
+
+    init {
+        holder.addCallback(this)
+    }
+
+    fun reloadSettings() {
+        settings = DreamPreferences.load(context)
+    }
+
+    fun startAnimation() {
+        shouldRun = true
+        if (surfaceReady && renderThread == null) {
+            startRenderThread()
+        }
+    }
+
+    fun stopAnimation() {
+        shouldRun = false
+        stopRenderThread()
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceReady = true
+        if (shouldRun && renderThread == null) {
+            startRenderThread()
+        }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        configureGrid(width, height)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
+        stopRenderThread()
+    }
+
+    private fun configureGrid(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+
+        synchronized(bufferLock) {
+            val targetCols = 240
+            val approxCellW = w.toFloat() / targetCols
+
+            textPaint.textSize = approxCellW * 1.66f
+            var measuredW = textPaint.measureText("M")
+            if (measuredW > 0f) {
+                textPaint.textSize = textPaint.textSize * (approxCellW / measuredW)
+                measuredW = textPaint.measureText("M")
+            }
+
+            val fm = textPaint.fontMetrics
+            val lineH = (fm.descent - fm.ascent) * 1.04f
+
+            glyphW = measuredW.toInt().coerceAtLeast(4)
+            glyphH = lineH.toInt().coerceAtLeast(7)
+            val baseline = -fm.ascent
+
+            cols = (w / glyphW).coerceAtLeast(24)
+            rows = (h / glyphH).coerceAtLeast(16)
+
+            startOffsetX = ((w - cols * glyphW) * 0.5f).toInt().coerceAtLeast(0)
+            startOffsetY = ((h - rows * glyphH) * 0.5f).toInt().coerceAtLeast(0)
+
+            buildGlyphCache(glyphW, glyphH, baseline)
+
+            if (bufWidth != w || bufHeight != h) {
+                bufWidth = w
+                bufHeight = h
+                framePixels = IntArray(w * h)
+                frameBitmap?.recycle()
+                frameBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            }
+        }
+    }
+
+    private fun buildGlyphCache(gw: Int, gh: Int, baseline: Float) {
+        val tempBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+        val tempCanvas = Canvas(tempBmp)
+        val tempPixels = IntArray(gw * gh)
+        val chArr = CharArray(1)
+
+        val masks = arrayOfNulls<ByteArray>(95)
+        for (code in 32..126) {
+            tempBmp.eraseColor(Color.TRANSPARENT)
+            chArr[0] = code.toChar()
+            tempCanvas.drawText(chArr, 0, 1, 0f, baseline, textPaint)
+            tempBmp.getPixels(tempPixels, 0, gw, 0, 0, gw, gh)
+
+            val mask = ByteArray(gw * gh)
+            for (i in tempPixels.indices) {
+                mask[i] = ((tempPixels[i] ushr 24) and 0xFF).toByte()
+            }
+            masks[code - 32] = mask
+        }
+        tempBmp.recycle()
+        glyphMasks = masks
+    }
+
+    private fun startRenderThread() {
+        val thread = Thread({
+            val startTimeMs = SystemClock.elapsedRealtime()
+            while (shouldRun && surfaceReady) {
+                val frameStart = SystemClock.elapsedRealtime()
+                val canvas = try {
+                    holder.lockCanvas()
+                } catch (_: Throwable) {
+                    null
+                }
+                if (canvas != null) {
+                    try {
+                        renderFrame(canvas, startTimeMs)
+                    } finally {
+                        try {
+                            holder.unlockCanvasAndPost(canvas)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+                val elapsed = SystemClock.elapsedRealtime() - frameStart
+                val sleepMs = frameIntervalMs - elapsed
+                if (sleepMs > 2L) {
+                    try {
+                        Thread.sleep(sleepMs)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        }, "AsciiDreamRender")
+        renderThread = thread
+        thread.start()
+    }
+
+    private fun stopRenderThread() {
+        val thread = renderThread ?: return
+        renderThread = null
+        thread.interrupt()
+        try {
+            thread.join(350L)
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun renderFrame(canvas: Canvas, startTimeMs: Long) {
+        val curSettings = settings
+        synchronized(bufferLock) {
+            val bmp = frameBitmap ?: return
+            val w = bufWidth
+            val h = bufHeight
+            if (w <= 0 || h <= 0 || cols <= 0 || rows <= 0 || scenes.isEmpty()) return
+
+            Arrays.fill(framePixels, Color.BLACK)
+
+            val elapsedSec = ((SystemClock.elapsedRealtime() - startTimeMs) / 1000.0) * curSettings.speed
+            val sceneDur = curSettings.sceneDurationSec.toDouble().coerceAtLeast(15.0)
+            val transDur = curSettings.transitionDurationSec.toDouble().coerceIn(2.0, sceneDur * 0.45)
+
+            val cyclePos = elapsedSec / sceneDur
+            val sceneIdx = kotlin.math.floor(cyclePos).toInt().mod(scenes.size)
+            val nextIdx = (sceneIdx + 1) % scenes.size
+            val timeInScene = elapsedSec % sceneDur
+
+            val transitionStart = sceneDur - transDur
+            val isTransitioning = timeInScene >= transitionStart
+            val baseBlend = if (isTransitioning) {
+                ((timeInScene - transitionStart) / transDur).toFloat().coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            val sceneA = scenes[sceneIdx]
+            val sceneB = scenes[nextIdx]
+
+            sceneA.prepareFrame(cols, rows, elapsedSec)
+            if (isTransitioning) {
+                sceneB.prepareFrame(cols, rows, elapsedSec)
+            }
+
+            val brightness = curSettings.brightness
+            val gw = glyphW
+            val gh = glyphH
+            val masks = glyphMasks
+            val pixels = framePixels
+
+            for (r in 0 until rows) {
+                val baseY = startOffsetY + r * gh
+                if (baseY + gh > h) break
+
+                for (c in 0 until cols) {
+                    val baseX = startOffsetX + c * gw
+                    if (baseX + gw > w) break
+
+                    sceneA.sampleCell(c, r, cols, rows, elapsedSec, sampleA)
+
+                    var intensity: Float
+                    var cr: Int
+                    var cg: Int
+                    var cb: Int
+                    var ch: Char
+
+                    if (!isTransitioning) {
+                        intensity = sampleA.intensity
+                        if (intensity <= 0.03f) continue
+                        cr = sampleA.r
+                        cg = sampleA.g
+                        cb = sampleA.b
+                        ch = if (sampleA.charHint != '\u0000') {
+                            sampleA.charHint
+                        } else {
+                            AsciiMath.charFromRamp(intensity)
+                        }
+                    } else {
+                        sceneB.sampleCell(c, r, cols, rows, elapsedSec, sampleB)
+
+                        val waveOffset = (c.toFloat() / cols) * 0.28f +
+                            (r.toFloat() / rows) * 0.14f +
+                            0.06f * sin(c * 0.15 + r * 0.12).toFloat() +
+                            0.04f * cos(r * 0.21).toFloat()
+                        val localT = AsciiMath.smoothstep(
+                            ((baseBlend * 1.48f) - waveOffset).coerceIn(0f, 1f)
+                        )
+
+                        intensity = AsciiMath.lerp(sampleA.intensity, sampleB.intensity, localT)
+                        if (intensity <= 0.03f) continue
+
+                        cr = AsciiMath.lerp(sampleA.r.toFloat(), sampleB.r.toFloat(), localT).toInt()
+                        cg = AsciiMath.lerp(sampleA.g.toFloat(), sampleB.g.toFloat(), localT).toInt()
+                        cb = AsciiMath.lerp(sampleA.b.toFloat(), sampleB.b.toFloat(), localT).toInt()
+
+                        ch = when {
+                            localT < 0.22f && sampleA.charHint != '\u0000' -> sampleA.charHint
+                            localT > 0.78f && sampleB.charHint != '\u0000' -> sampleB.charHint
+                            else -> AsciiMath.charFromRamp(intensity)
+                        }
+                    }
+
+                    if (ch == ' ') continue
+                    val maskIdx = ch.code - 32
+                    if (maskIdx !in 0 until 95) continue
+                    val mask = masks[maskIdx] ?: continue
+
+                    val lifted = intensity.toDouble().pow(0.58).toFloat()
+                    val alpha = ((0.14f + 0.86f * lifted) * 255f * brightness * 1.18f).toInt().coerceIn(0, 255)
+                    if (alpha < 10) continue
+
+                    // Fast blit of pre-rasterized glyph alpha mask into framePixels
+                    var mIdx = 0
+                    for (py in 0 until gh) {
+                        var pIdx = (baseY + py) * w + baseX
+                        for (px in 0 until gw) {
+                            val ga = mask[mIdx++].toInt() and 0xFF
+                            if (ga > 12) {
+                                val a = (alpha * ga) ushr 8
+                                val rr = (cr * a) ushr 8
+                                val gg = (cg * a) ushr 8
+                                val bb = (cb * a) ushr 8
+                                pixels[pIdx] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
+                            }
+                            pIdx++
+                        }
+                    }
+                }
+            }
+
+            bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+            canvas.drawBitmap(bmp, 0f, 0f, null)
+
+            if (curSettings.showClock) {
+                drawSubtleClock(canvas, w, h, curSettings)
+            }
+        }
+    }
+
+    private fun drawSubtleClock(canvas: Canvas, w: Int, h: Int, curSettings: DreamSettings) {
+        val nowMs = System.currentTimeMillis()
+        dateObj.time = nowMs
+        val timeText = timeFormat.format(dateObj)
+        val dateText = dateFormat.format(dateObj)
+
+        val scale = curSettings.clockScale / 100f
+        clockPaint.textSize = (h * 0.052f * scale).coerceIn(20f, 160f)
+        datePaint.textSize = (h * 0.020f * scale).coerceIn(12f, 64f)
+
+        val align = when {
+            curSettings.clockPosX <= 33 -> Paint.Align.LEFT
+            curSettings.clockPosX >= 67 -> Paint.Align.RIGHT
+            else -> Paint.Align.CENTER
+        }
+        clockPaint.textAlign = align
+        datePaint.textAlign = align
+
+        val minuteBucket = (nowMs / 60_000L).toInt()
+        val shiftX = ((minuteBucket % 7) - 3) * 3f
+        val shiftY = (((minuteBucket / 7) % 5) - 2) * 3f
+
+        val brightness = curSettings.brightness
+        val clockAlpha = (225f * brightness).toInt().coerceIn(90, 250)
+        val dateAlpha = (165f * brightness).toInt().coerceIn(65, 200)
+        clockPaint.color = Color.argb(clockAlpha, 240, 244, 248)
+        datePaint.color = Color.argb(dateAlpha, 180, 192, 208)
+
+        val x = w * (curSettings.clockPosX / 100f) + shiftX
+        val yClock = h * (curSettings.clockPosY / 100f) + shiftY
+        val yDate = yClock + datePaint.textSize * 1.45f
+
+        canvas.drawText(timeText, x, yClock, clockPaint)
+        canvas.drawText(dateText, x, yDate, datePaint)
+    }
+}
