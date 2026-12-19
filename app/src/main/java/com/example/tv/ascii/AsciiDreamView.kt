@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
@@ -93,6 +95,11 @@ class AsciiDreamView @JvmOverloads constructor(
         color = Color.argb(175, 180, 192, 208)
         setShadowLayer(8f, 0f, 2f, 0x88080A0E.toInt())
     }
+
+    private val clockBackdropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cachedShadowCx = -1f
+    private var cachedShadowCy = -1f
+    private var cachedShadowRadius = -1f
 
     private val sampleA = CellSample()
     private val sampleB = CellSample()
@@ -505,6 +512,35 @@ class AsciiDreamView @JvmOverloads constructor(
         val x = w * (curSettings.clockPosX / 100f) + shiftX
         val yClock = h * (curSettings.clockPosY / 100f) + shiftY
         val yDate = yClock + datePaint.textSize * 1.45f
+
+        // Soft radial dark shadow behind clock & date so ASCII art dims gently around them
+        val blockW = maxOf(clockPaint.measureText(timeText), datePaint.measureText(dateText))
+        val cx = when (align) {
+            Paint.Align.LEFT -> x + blockW * 0.5f
+            Paint.Align.RIGHT -> x - blockW * 0.5f
+            else -> x
+        }
+        val cy = yClock - clockPaint.textSize * 0.25f + datePaint.textSize * 0.55f
+        val radius = maxOf(blockW * 0.95f, clockPaint.textSize * 2.1f).coerceAtLeast(40f)
+        if (cx != cachedShadowCx || cy != cachedShadowCy || radius != cachedShadowRadius) {
+            cachedShadowCx = cx
+            cachedShadowCy = cy
+            cachedShadowRadius = radius
+            clockBackdropPaint.shader = RadialGradient(
+                cx, cy, radius,
+                intArrayOf(
+                    Color.argb(190, 0, 0, 0),
+                    Color.argb(120, 0, 0, 0),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.scale(1.25f, 0.85f, cx, cy)
+        canvas.drawCircle(cx, cy, radius, clockBackdropPaint)
+        canvas.restore()
 
         canvas.drawText(timeText, x, yClock, clockPaint)
         canvas.drawText(dateText, x, yDate, datePaint)
