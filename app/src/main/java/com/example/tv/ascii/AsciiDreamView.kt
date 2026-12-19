@@ -2,11 +2,11 @@ package com.example.tv.ascii
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
@@ -26,7 +26,6 @@ import com.example.tv.ascii.scenes.RainWindowScene
 import com.example.tv.ascii.scenes.SnowlightScene
 import com.example.tv.ascii.scenes.WavesScene
 import java.text.SimpleDateFormat
-import java.util.Arrays
 import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
@@ -35,8 +34,9 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * High-FPS, high-detail SurfaceView ASCII renderer using a pre-rasterized
- * glyph alpha-mask blitter (~176 columns at up to 60 FPS on TV hardware).
+ * Native full-resolution (1920x1080) GPU-accelerated SurfaceView ASCII renderer
+ * using a pre-rasterized glyph atlas and chunked Canvas.drawVertices batches
+ * (API 28 compatible, zero per-frame allocations, crisp 1:1 pixel alignment).
  */
 class AsciiDreamView @JvmOverloads constructor(
     context: Context,
@@ -83,6 +83,8 @@ class AsciiDreamView @JvmOverloads constructor(
         typeface = outfitTypeface
         textAlign = Paint.Align.RIGHT
         isSubpixelText = true
+        hinting = Paint.HINTING_ON
+        isLinearText = true
         letterSpacing = -0.02f
         color = Color.argb(230, 240, 244, 248)
         setShadowLayer(12f, 0f, 3f, 0x99080A0E.toInt())
@@ -92,6 +94,8 @@ class AsciiDreamView @JvmOverloads constructor(
         typeface = outfitTypeface
         textAlign = Paint.Align.RIGHT
         isSubpixelText = true
+        hinting = Paint.HINTING_ON
+        isLinearText = true
         color = Color.argb(175, 180, 192, 208)
         setShadowLayer(8f, 0f, 2f, 0x88080A0E.toInt())
     }
@@ -107,26 +111,35 @@ class AsciiDreamView @JvmOverloads constructor(
     private val bufferLock = Any()
     private var surfaceWidth = 0
     private var surfaceHeight = 0
-    private var bufWidth = 0
-    private var bufHeight = 0
-    private var frameBitmap: Bitmap? = null
-    private var framePixels: IntArray = IntArray(0)
-    private val destRect = Rect()
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-    // Precomputed perceptual gamma lookup table (0..255 -> 0..255 base alpha before brightness)
+    // Precomputed perceptual gamma lookup table (0..255 -> base alpha before brightness)
     private val gammaLut = IntArray(256) { i ->
         val norm = i / 255.0
         val lifted = norm.pow(0.58).toFloat()
         ((0.14f + 0.86f * lifted) * 255f * 1.18f).toInt().coerceIn(0, 300)
     }
 
+    // GPU Glyph Atlas & pre-allocated chunked drawVertices buffers (API 28 safe)
+    private val chunkMaxSprites = 4096 // 4096 * 4 = 16,384 vertices (< Short.MAX_VALUE)
+    private var atlasBitmap: Bitmap? = null
+    private val atlasPaint = Paint().apply {
+        isFilterBitmap = false
+        isAntiAlias = false
+    }
+    private val atlasL = FloatArray(95)
+    private val atlasT = FloatArray(95)
+    private val atlasR = FloatArray(95)
+    private val atlasB = FloatArray(95)
+
+    private val verts = FloatArray(chunkMaxSprites * 8)
+    private val texs = FloatArray(chunkMaxSprites * 8)
+    private val vColors = IntArray(chunkMaxSprites * 4)
+    private val indices = ShortArray(chunkMaxSprites * 6)
+
     private var glyphW = 10
     private var glyphH = 16
-    private var glyphMasks: Array<ByteArray?> = arrayOfNulls(95) // ASCII 32..126
-
-    private var cols = 176
-    private var rows = 62
+    private var cols = 192
+    private var rows = 67
     private var startOffsetX = 0
     private var startOffsetY = 0
 
@@ -164,6 +177,20 @@ class AsciiDreamView @JvmOverloads constructor(
     }
 
     init {
+        // Pre-fill quad triangle indices once
+        var idx = 0
+        for (i in 0 until chunkMaxSprites) {
+            val v = (i * 4).toShort()
+            val v1 = (v + 1).toShort()
+            val v2 = (v + 2).toShort()
+            val v3 = (v + 3).toShort()
+            indices[idx++] = v
+            indices[idx++] = v1
+            indices[idx++] = v2
+            indices[idx++] = v
+            indices[idx++] = v2
+            indices[idx++] = v3
+        }
         holder.addCallback(this)
     }
 
@@ -209,14 +236,10 @@ class AsciiDreamView @JvmOverloads constructor(
         synchronized(bufferLock) {
             surfaceWidth = w
             surfaceHeight = h
-            destRect.set(0, 0, w, h)
 
-            // Render ASCII into a compact 720p-class buffer and let the TV GPU scale it up effortlessly
-            val bw = minOf(w, 1280)
-            val bh = (bw.toLong() * h / w).toInt().coerceAtLeast(1)
-
-            val targetCols = 164
-            val approxCellW = bw.toFloat() / targetCols
+            // Native 1:1 full resolution grid (no 720p downscale blur)
+            val targetCols = 192
+            val approxCellW = w.toFloat() / targetCols
 
             textPaint.textSize = approxCellW * 1.66f
             var measuredW = textPaint.measureText("M")
@@ -228,49 +251,49 @@ class AsciiDreamView @JvmOverloads constructor(
             val fm = textPaint.fontMetrics
             val lineH = (fm.descent - fm.ascent) * 1.04f
 
-            glyphW = measuredW.toInt().coerceAtLeast(4)
-            glyphH = lineH.toInt().coerceAtLeast(7)
+            glyphW = measuredW.toInt().coerceAtLeast(5)
+            glyphH = lineH.toInt().coerceAtLeast(8)
             val baseline = -fm.ascent
 
-            cols = (bw / glyphW).coerceAtLeast(24)
-            rows = (bh / glyphH).coerceAtLeast(16)
+            cols = (w / glyphW).coerceAtLeast(24)
+            rows = (h / glyphH).coerceAtLeast(16)
 
-            startOffsetX = ((bw - cols * glyphW) * 0.5f).toInt().coerceAtLeast(0)
-            startOffsetY = ((bh - rows * glyphH) * 0.5f).toInt().coerceAtLeast(0)
+            startOffsetX = ((w - cols * glyphW) * 0.5f).toInt().coerceAtLeast(0)
+            startOffsetY = ((h - rows * glyphH) * 0.5f).toInt().coerceAtLeast(0)
 
-            buildGlyphCache(glyphW, glyphH, baseline)
-
-            if (bufWidth != bw || bufHeight != bh) {
-                bufWidth = bw
-                bufHeight = bh
-                framePixels = IntArray(bw * bh)
-                frameBitmap?.recycle()
-                frameBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-            }
+            buildGlyphAtlas(glyphW, glyphH, baseline)
         }
     }
 
-    private fun buildGlyphCache(gw: Int, gh: Int, baseline: Float) {
-        val tempBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
-        val tempCanvas = Canvas(tempBmp)
-        val tempPixels = IntArray(gw * gh)
+    private fun buildGlyphAtlas(gw: Int, gh: Int, baseline: Float) {
+        val atlasCols = 16
+        val atlasRows = 6 // 16 * 6 = 96 >= 95 printable ASCII chars (32..126)
+        val slotW = gw + 2 // 1px transparent padding on each side to prevent bleeding
+        val slotH = gh + 2
+        val atlasW = atlasCols * slotW
+        val atlasH = atlasRows * slotH
+
+        val bmp = Bitmap.createBitmap(atlasW, atlasH, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.TRANSPARENT)
+        val canvas = Canvas(bmp)
         val chArr = CharArray(1)
 
-        val masks = arrayOfNulls<ByteArray>(95)
         for (code in 32..126) {
-            tempBmp.eraseColor(Color.TRANSPARENT)
+            val idx = code - 32
+            val ax = (idx % atlasCols) * slotW
+            val ay = (idx / atlasCols) * slotH
             chArr[0] = code.toChar()
-            tempCanvas.drawText(chArr, 0, 1, 0f, baseline, textPaint)
-            tempBmp.getPixels(tempPixels, 0, gw, 0, 0, gw, gh)
+            canvas.drawText(chArr, 0, 1, (ax + 1).toFloat(), (ay + 1).toFloat() + baseline, textPaint)
 
-            val mask = ByteArray(gw * gh)
-            for (i in tempPixels.indices) {
-                mask[i] = ((tempPixels[i] ushr 24) and 0xFF).toByte()
-            }
-            masks[code - 32] = mask
+            atlasL[idx] = (ax + 1).toFloat()
+            atlasT[idx] = (ay + 1).toFloat()
+            atlasR[idx] = (ax + 1 + gw).toFloat()
+            atlasB[idx] = (ay + 1 + gh).toFloat()
         }
-        tempBmp.recycle()
-        glyphMasks = masks
+
+        atlasBitmap?.recycle()
+        atlasBitmap = bmp
+        atlasPaint.shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     }
 
     private fun startRenderThread() {
@@ -307,7 +330,10 @@ class AsciiDreamView @JvmOverloads constructor(
                 val now = SystemClock.elapsedRealtime()
                 if (now - fpsWindowStart >= 3000L) {
                     val fps = fpsFrames * 1000f / (now - fpsWindowStart).coerceAtLeast(1L)
-                    Log.d("AsciiDreamFPS", String.format(Locale.US, "FPS: %.1f (%dx%d grid %dx%d)", fps, bufWidth, bufHeight, cols, rows))
+                    Log.d(
+                        "AsciiDreamFPS",
+                        String.format(Locale.US, "FPS: %.1f (native %dx%d, grid %dx%d)", fps, surfaceWidth, surfaceHeight, cols, rows)
+                    )
                     fpsFrames = 0
                     fpsWindowStart = now
                 }
@@ -336,15 +362,27 @@ class AsciiDreamView @JvmOverloads constructor(
         }
     }
 
+    private fun flushChunk(canvas: Canvas, count: Int) {
+        if (count <= 0) return
+        canvas.drawVertices(
+            Canvas.VertexMode.TRIANGLES,
+            count * 8, verts, 0,
+            texs, 0,
+            vColors, 0,
+            indices, 0, count * 6,
+            atlasPaint
+        )
+    }
+
     private fun renderFrame(canvas: Canvas, startTimeMs: Long) {
         val curSettings = settings
         synchronized(bufferLock) {
-            val bmp = frameBitmap ?: return
-            val w = bufWidth
-            val h = bufHeight
-            if (w <= 0 || h <= 0 || cols <= 0 || rows <= 0 || scenes.isEmpty()) return
+            if (atlasBitmap == null || surfaceWidth <= 0 || surfaceHeight <= 0 || cols <= 0 || rows <= 0 || scenes.isEmpty()) {
+                canvas.drawColor(Color.BLACK)
+                return
+            }
 
-            Arrays.fill(framePixels, Color.BLACK)
+            canvas.drawColor(Color.BLACK)
 
             val elapsedSec = ((SystemClock.elapsedRealtime() - startTimeMs) / 1000.0) * curSettings.speed
             val sceneDur = curSettings.sceneDurationSec.toDouble().coerceAtLeast(15.0)
@@ -387,19 +425,14 @@ class AsciiDreamView @JvmOverloads constructor(
             }
 
             val brightness = curSettings.brightness
-            val gw = glyphW
-            val gh = glyphH
-            val masks = glyphMasks
-            val pixels = framePixels
+            val gw = glyphW.toFloat()
+            val gh = glyphH.toFloat()
+            var spriteInChunk = 0
 
             for (r in 0 until rows) {
-                val baseY = startOffsetY + r * gh
-                if (baseY + gh > h) break
-
+                val y0 = (startOffsetY + r * glyphH).toFloat()
+                val y1 = y0 + gh
                 for (c in 0 until cols) {
-                    val baseX = startOffsetX + c * gw
-                    if (baseX + gw > w) break
-
                     sceneA.sampleCell(c, r, cols, rows, elapsedSec, sampleA)
 
                     var intensity: Float
@@ -447,36 +480,52 @@ class AsciiDreamView @JvmOverloads constructor(
                     if (ch == ' ') continue
                     val maskIdx = ch.code - 32
                     if (maskIdx !in 0 until 95) continue
-                    val mask = masks[maskIdx] ?: continue
 
                     val lutIdx = (intensity * 255f).toInt().coerceIn(0, 255)
                     val alpha = (gammaLut[lutIdx] * brightness).toInt().coerceIn(0, 255)
                     if (alpha < 10) continue
 
-                    // Fast blit of pre-rasterized glyph alpha mask into framePixels
-                    var mIdx = 0
-                    for (py in 0 until gh) {
-                        var pIdx = (baseY + py) * w + baseX
-                        for (px in 0 until gw) {
-                            val ga = mask[mIdx++].toInt() and 0xFF
-                            if (ga > 12) {
-                                val a = (alpha * ga) ushr 8
-                                val rr = (cr * a) ushr 8
-                                val gg = (cg * a) ushr 8
-                                val bb = (cb * a) ushr 8
-                                pixels[pIdx] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
-                            }
-                            pIdx++
-                        }
+                    val x0 = (startOffsetX + c * glyphW).toFloat()
+                    val x1 = x0 + gw
+                    val u0 = atlasL[maskIdx]
+                    val v0 = atlasT[maskIdx]
+                    val u1 = atlasR[maskIdx]
+                    val v1 = atlasB[maskIdx]
+                    val colInt = (alpha shl 24) or (cr shl 16) or (cg shl 8) or cb
+
+                    val vo = spriteInChunk * 8
+                    val co = spriteInChunk * 4
+
+                    // TL, TR, BR, BL
+                    verts[vo] = x0; verts[vo + 1] = y0
+                    verts[vo + 2] = x1; verts[vo + 3] = y0
+                    verts[vo + 4] = x1; verts[vo + 5] = y1
+                    verts[vo + 6] = x0; verts[vo + 7] = y1
+
+                    texs[vo] = u0; texs[vo + 1] = v0
+                    texs[vo + 2] = u1; texs[vo + 3] = v0
+                    texs[vo + 4] = u1; texs[vo + 5] = v1
+                    texs[vo + 6] = u0; texs[vo + 7] = v1
+
+                    vColors[co] = colInt
+                    vColors[co + 1] = colInt
+                    vColors[co + 2] = colInt
+                    vColors[co + 3] = colInt
+
+                    spriteInChunk++
+                    if (spriteInChunk == chunkMaxSprites) {
+                        flushChunk(canvas, spriteInChunk)
+                        spriteInChunk = 0
                     }
                 }
             }
 
-            bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-            canvas.drawBitmap(bmp, null, destRect, bitmapPaint)
+            if (spriteInChunk > 0) {
+                flushChunk(canvas, spriteInChunk)
+            }
 
             if (curSettings.showClock) {
-                drawSubtleClock(canvas, surfaceWidth.coerceAtLeast(w), surfaceHeight.coerceAtLeast(h), curSettings)
+                drawSubtleClock(canvas, surfaceWidth, surfaceHeight, curSettings)
             }
         }
     }
@@ -513,7 +562,6 @@ class AsciiDreamView @JvmOverloads constructor(
         val yClock = h * (curSettings.clockPosY / 100f) + shiftY
         val yDate = yClock + datePaint.textSize * 1.45f
 
-        // Soft radial dark shadow behind clock & date so ASCII art dims gently around them
         val blockW = maxOf(clockPaint.measureText(timeText), datePaint.measureText(dateText))
         val cx = when (align) {
             Paint.Align.LEFT -> x + blockW * 0.5f
