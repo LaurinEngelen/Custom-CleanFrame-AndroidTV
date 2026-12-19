@@ -514,6 +514,45 @@ public class MainActivity extends Activity {
         }
     }
 
+    public String getScreensaverTimeoutKey() {
+        try {
+            int ms = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 300000);
+            if (ms <= 45000) return "30000";
+            if (ms <= 90000) return "60000";
+            if (ms <= 210000) return "120000";
+            if (ms <= 600000) return "300000";
+            if (ms <= 1350000) return "900000";
+            return "1800000";
+        } catch (Throwable ignored) {}
+        return "300000";
+    }
+
+    public void setScreensaverTimeoutMs(String msStr) {
+        int ms = 300000;
+        try {
+            ms = Integer.parseInt(msStr);
+        } catch (Throwable ignored) {}
+
+        try {
+            Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, ms);
+            String label;
+            if (ms < 60000) label = (ms / 1000) + " Sek.";
+            else label = (ms / 60000) + " Min.";
+            android.widget.Toast.makeText(this, "Bildschirmschoner startet nach " + label, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (SecurityException se) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Throwable ignored) {
+                openDreamSettings();
+            }
+        } catch (Throwable t) {
+            openDreamSettings();
+        }
+    }
+
     public void openAsciiDreamSettings() {
         try {
             Intent intent = new Intent(this, AsciiPreviewActivity.class);

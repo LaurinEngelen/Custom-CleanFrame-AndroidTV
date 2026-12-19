@@ -1382,9 +1382,6 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("Spotify Screensaver-Sperre", "spotifyscreensaver",
                     new String[]{"on", "off"},
                     new String[]{"Aktiv (Bildschirm bleibt an bei Musik)", "Aus (Normaler Screensaver)"}));
-            list.add(new DetailRowSpec("Bildschirmschoner (Standby)", "action.screensaver",
-                    new String[]{"ascii", "google"},
-                    new String[]{"ASCII Art (CleanFrame)", "Google TV Standard"}));
             list.add(new DetailRowSpec("Dauerhafter Standard-Launcher (Home-Taste)", "action.default",
                     new String[]{"clean", "system"},
                     new String[]{
@@ -1411,6 +1408,9 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("Bildschirmschoner (Standby)", "action.screensaver",
                     new String[]{"ascii", "google"},
                     new String[]{"ASCII Art (CleanFrame)", "Google TV Standard"}));
+            list.add(new DetailRowSpec("Starten nach Untätigkeit", "action.screensavertimeout",
+                    new String[]{"30000", "60000", "120000", "300000", "900000", "1800000"},
+                    new String[]{"30 Sek.", "1 Min.", "2 Min.", "5 Min.", "15 Min.", "30 Min."}));
             list.add(new DetailRowSpec("Live-Vorschau", "action.asciisettings",
                     new String[]{"open"},
                     new String[]{"Vorschau starten (Uhr per Pfeiltasten verschieben)"}));
@@ -1483,6 +1483,7 @@ public class NativeHomeView extends View {
         if ("spotglass".equals(axis)) return config.spotglass;
         if ("action.default".equals(axis)) return activity.isDefaultLauncher() ? "clean" : "system";
         if ("action.screensaver".equals(axis)) return activity.getActiveScreensaverMode();
+        if ("action.screensavertimeout".equals(axis)) return activity.getScreensaverTimeoutKey();
         if (axis != null && axis.startsWith("ascii.")) return com.example.tv.ascii.DreamPreferences.getAxisValue(activity, axis);
         return "";
     }
@@ -2214,6 +2215,8 @@ public class NativeHomeView extends View {
                     activity.setDefaultLauncher(val);
                 } else if ("action.screensaver".equals(spec.axis)) {
                     activity.setScreensaverMode(val);
+                } else if ("action.screensavertimeout".equals(spec.axis)) {
+                    activity.setScreensaverTimeoutMs(val);
                 } else if ("action.asciisettings".equals(spec.axis)) {
                     activity.openAsciiDreamSettings();
                 } else if ("action.tvsettings".equals(spec.axis)) {
