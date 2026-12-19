@@ -87,9 +87,9 @@ class PhotoAsciiScene(
         }
 
         val px = pixels[row * cols + srcCol]
-        var r = Color.red(px)
-        var g = Color.green(px)
-        var b = Color.blue(px)
+        var r = (px ushr 16) and 0xFF
+        var g = (px ushr 8) and 0xFF
+        var b = px and 0xFF
 
         val luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
         // Subtle calm atmospheric shimmer across the photo

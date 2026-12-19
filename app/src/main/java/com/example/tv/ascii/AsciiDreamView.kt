@@ -5,9 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
+import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.example.tv.ascii.scenes.AuroraFlowScene
@@ -95,10 +98,21 @@ class AsciiDreamView @JvmOverloads constructor(
     private val sampleB = CellSample()
 
     private val bufferLock = Any()
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
     private var bufWidth = 0
     private var bufHeight = 0
     private var frameBitmap: Bitmap? = null
     private var framePixels: IntArray = IntArray(0)
+    private val destRect = Rect()
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    // Precomputed perceptual gamma lookup table (0..255 -> 0..255 base alpha before brightness)
+    private val gammaLut = IntArray(256) { i ->
+        val norm = i / 255.0
+        val lifted = norm.pow(0.58).toFloat()
+        ((0.14f + 0.86f * lifted) * 255f * 1.18f).toInt().coerceIn(0, 300)
+    }
 
     private var glyphW = 10
     private var glyphH = 16
@@ -186,8 +200,16 @@ class AsciiDreamView @JvmOverloads constructor(
         if (w <= 0 || h <= 0) return
 
         synchronized(bufferLock) {
-            val targetCols = 240
-            val approxCellW = w.toFloat() / targetCols
+            surfaceWidth = w
+            surfaceHeight = h
+            destRect.set(0, 0, w, h)
+
+            // Render ASCII into a compact 720p-class buffer and let the TV GPU scale it up effortlessly
+            val bw = minOf(w, 1280)
+            val bh = (bw.toLong() * h / w).toInt().coerceAtLeast(1)
+
+            val targetCols = 164
+            val approxCellW = bw.toFloat() / targetCols
 
             textPaint.textSize = approxCellW * 1.66f
             var measuredW = textPaint.measureText("M")
@@ -203,20 +225,20 @@ class AsciiDreamView @JvmOverloads constructor(
             glyphH = lineH.toInt().coerceAtLeast(7)
             val baseline = -fm.ascent
 
-            cols = (w / glyphW).coerceAtLeast(24)
-            rows = (h / glyphH).coerceAtLeast(16)
+            cols = (bw / glyphW).coerceAtLeast(24)
+            rows = (bh / glyphH).coerceAtLeast(16)
 
-            startOffsetX = ((w - cols * glyphW) * 0.5f).toInt().coerceAtLeast(0)
-            startOffsetY = ((h - rows * glyphH) * 0.5f).toInt().coerceAtLeast(0)
+            startOffsetX = ((bw - cols * glyphW) * 0.5f).toInt().coerceAtLeast(0)
+            startOffsetY = ((bh - rows * glyphH) * 0.5f).toInt().coerceAtLeast(0)
 
             buildGlyphCache(glyphW, glyphH, baseline)
 
-            if (bufWidth != w || bufHeight != h) {
-                bufWidth = w
-                bufHeight = h
-                framePixels = IntArray(w * h)
+            if (bufWidth != bw || bufHeight != bh) {
+                bufWidth = bw
+                bufHeight = bh
+                framePixels = IntArray(bw * bh)
                 frameBitmap?.recycle()
-                frameBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                frameBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
             }
         }
     }
@@ -247,12 +269,22 @@ class AsciiDreamView @JvmOverloads constructor(
     private fun startRenderThread() {
         val thread = Thread({
             val startTimeMs = SystemClock.elapsedRealtime()
+            var fpsFrames = 0
+            var fpsWindowStart = startTimeMs
             while (shouldRun && surfaceReady) {
                 val frameStart = SystemClock.elapsedRealtime()
                 val canvas = try {
-                    holder.lockCanvas()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        holder.lockHardwareCanvas()
+                    } else {
+                        holder.lockCanvas()
+                    }
                 } catch (_: Throwable) {
-                    null
+                    try {
+                        holder.lockCanvas()
+                    } catch (_: Throwable) {
+                        null
+                    }
                 }
                 if (canvas != null) {
                     try {
@@ -264,7 +296,15 @@ class AsciiDreamView @JvmOverloads constructor(
                         }
                     }
                 }
-                val elapsed = SystemClock.elapsedRealtime() - frameStart
+                fpsFrames++
+                val now = SystemClock.elapsedRealtime()
+                if (now - fpsWindowStart >= 3000L) {
+                    val fps = fpsFrames * 1000f / (now - fpsWindowStart).coerceAtLeast(1L)
+                    Log.d("AsciiDreamFPS", String.format(Locale.US, "FPS: %.1f (%dx%d grid %dx%d)", fps, bufWidth, bufHeight, cols, rows))
+                    fpsFrames = 0
+                    fpsWindowStart = now
+                }
+                val elapsed = now - frameStart
                 val sleepMs = frameIntervalMs - elapsed
                 if (sleepMs > 2L) {
                     try {
@@ -402,8 +442,8 @@ class AsciiDreamView @JvmOverloads constructor(
                     if (maskIdx !in 0 until 95) continue
                     val mask = masks[maskIdx] ?: continue
 
-                    val lifted = intensity.toDouble().pow(0.58).toFloat()
-                    val alpha = ((0.14f + 0.86f * lifted) * 255f * brightness * 1.18f).toInt().coerceIn(0, 255)
+                    val lutIdx = (intensity * 255f).toInt().coerceIn(0, 255)
+                    val alpha = (gammaLut[lutIdx] * brightness).toInt().coerceIn(0, 255)
                     if (alpha < 10) continue
 
                     // Fast blit of pre-rasterized glyph alpha mask into framePixels
@@ -426,10 +466,10 @@ class AsciiDreamView @JvmOverloads constructor(
             }
 
             bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-            canvas.drawBitmap(bmp, 0f, 0f, null)
+            canvas.drawBitmap(bmp, null, destRect, bitmapPaint)
 
             if (curSettings.showClock) {
-                drawSubtleClock(canvas, w, h, curSettings)
+                drawSubtleClock(canvas, surfaceWidth.coerceAtLeast(w), surfaceHeight.coerceAtLeast(h), curSettings)
             }
         }
     }
