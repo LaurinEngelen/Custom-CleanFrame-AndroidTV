@@ -1,27 +1,80 @@
 package com.example.tv
 
 import android.app.Activity
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
 import com.example.tv.ascii.AsciiDreamView
+import com.example.tv.ascii.DreamPreferences
+import com.example.tv.ascii.DreamSettings
 
 /**
- * Fullscreen live preview of CleanFrame's built-in ASCII Art screensaver.
- * Any key press exits back to the CleanFrame launcher.
+ * Interactive fullscreen live preview of CleanFrame's ASCII Art screensaver.
+ * Users can move and resize the clock live with the TV remote D-Pad:
+ * - D-Pad arrows: move clock position (or resize when in resize mode)
+ * - OK / Enter: toggle between Move mode and Resize mode
+ * - Back: save & exit preview
  */
 class AsciiPreviewActivity : Activity() {
 
     private var dreamView: AsciiDreamView? = null
+    private var hudText: TextView? = null
+    private var currentSettings = DreamSettings()
+    private var resizeMode = false
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val hideHudRunnable = Runnable {
+        hudText?.animate()?.alpha(0f)?.setDuration(400L)?.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        currentSettings = DreamPreferences.load(this)
+
+        val root = FrameLayout(this)
         val view = AsciiDreamView(this)
         dreamView = view
-        setContentView(view)
+        root.addView(
+            view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val hud = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#E6EBF2"))
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(195, 16, 20, 28))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.argb(70, 255, 255, 255))
+            }
+        }
+        hudText = hud
+        root.addView(
+            hud,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = dp(24)
+            }
+        )
+
+        setContentView(root)
 
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
@@ -31,21 +84,89 @@ class AsciiPreviewActivity : Activity() {
             )
 
         view.setOnClickListener { finish() }
+        showHud()
     }
 
     override fun onResume() {
         super.onResume()
-        dreamView?.reloadSettings()
+        currentSettings = DreamPreferences.load(this)
+        dreamView?.setLiveSettings(currentSettings)
         dreamView?.startAnimation()
+        showHud()
     }
 
     override fun onPause() {
+        handler.removeCallbacks(hideHudRunnable)
         dreamView?.stopAnimation()
         super.onPause()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        finish()
-        return true
+        when (keyCode) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                finish()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                resizeMode = !resizeMode
+                showHud()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (!resizeMode) {
+                    applySettings(currentSettings.copy(clockPosX = (currentSettings.clockPosX - 3).coerceAtLeast(5)))
+                } else {
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale - 5).coerceAtLeast(50)))
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (!resizeMode) {
+                    applySettings(currentSettings.copy(clockPosX = (currentSettings.clockPosX + 3).coerceAtMost(95)))
+                } else {
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale + 5).coerceAtMost(200)))
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (!resizeMode) {
+                    applySettings(currentSettings.copy(clockPosY = (currentSettings.clockPosY - 3).coerceAtLeast(8)))
+                } else {
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale + 5).coerceAtMost(200)))
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (!resizeMode) {
+                    applySettings(currentSettings.copy(clockPosY = (currentSettings.clockPosY + 3).coerceAtMost(95)))
+                } else {
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale - 5).coerceAtLeast(50)))
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
+
+    private fun applySettings(updated: DreamSettings) {
+        currentSettings = updated.copy(showClock = true)
+        DreamPreferences.save(this, currentSettings)
+        dreamView?.setLiveSettings(currentSettings)
+        showHud()
+    }
+
+    private fun showHud() {
+        val hud = hudText ?: return
+        hud.text = if (resizeMode) {
+            "Größe: ${currentSettings.clockScale}%  (▲/▼/◄/► ändern · OK: Verschieben · Zurück: Fertig)"
+        } else {
+            "Position: ${currentSettings.clockPosX}% / ${currentSettings.clockPosY}%  (▲/▼/◄/► verschieben · OK: Größe · Zurück: Fertig)"
+        }
+        hud.animate().cancel()
+        hud.alpha = 1f
+        handler.removeCallbacks(hideHudRunnable)
+        handler.postDelayed(hideHudRunnable, 3500L)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

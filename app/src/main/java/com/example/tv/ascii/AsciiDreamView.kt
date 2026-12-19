@@ -125,6 +125,10 @@ class AsciiDreamView @JvmOverloads constructor(
         settings = DreamPreferences.load(context)
     }
 
+    fun setLiveSettings(newSettings: DreamSettings) {
+        settings = newSettings
+    }
+
     fun startAnimation() {
         shouldRun = true
         if (surfaceReady && renderThread == null) {
