@@ -1177,7 +1177,7 @@ public class NativeHomeView extends View {
         boolean asciiActive = "ascii".equals(activity.getActiveScreensaverMode());
         com.example.tv.ascii.DreamSettings asciiCfg = com.example.tv.ascii.DreamPreferences.load(activity);
         String asciiStatus = (asciiActive ? "ASCII Art aktiv" : "Google TV Standard")
-                + " · 12 Szenen · " + Math.round(asciiCfg.getBrightness() * 100f) + "%";
+                + " · 16 Szenen · " + Math.round(asciiCfg.getBrightness() * 100f) + "%";
         String ramStatus = activity.getRamStatusText();
 
         return new String[][]{
@@ -1379,9 +1379,6 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("Autostart bei TV-Neustart (Keine Channels)", "autostart",
                     new String[]{"on", "off"},
                     new String[]{"Aktiv (Sofort CleanScreen)", "Aus"}));
-            list.add(new DetailRowSpec("Spotify Screensaver-Sperre", "spotifyscreensaver",
-                    new String[]{"on", "off"},
-                    new String[]{"Aktiv (Bildschirm bleibt an bei Musik)", "Aus (Normaler Screensaver)"}));
             list.add(new DetailRowSpec("Dauerhafter Standard-Launcher (Home-Taste)", "action.default",
                     new String[]{"clean", "system"},
                     new String[]{
@@ -1420,7 +1417,7 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("Bewegungstempo", "ascii.speed",
                     new String[]{"slow", "calm", "normal"},
                     new String[]{"Sehr ruhig", "Ruhig", "Normal"}));
-            list.add(new DetailRowSpec("Szenenwechsel (Zufällig, 12 Szenen)", "ascii.duration",
+            list.add(new DetailRowSpec("Szenenwechsel (Zufällig, 16 Szenen)", "ascii.duration",
                     new String[]{"30", "90", "300", "600", "3600"},
                     new String[]{"30 Sek.", "90 Sek.", "5 Min.", "10 Min.", "1 Std."}));
             list.add(new DetailRowSpec("Uhrzeit & Datum", "ascii.clock",
@@ -1439,6 +1436,9 @@ public class NativeHomeView extends View {
             list.add(new DetailRowSpec("Spotify „Gerade läuft“ auf Homescreen", "spotifywidget",
                     new String[]{"on", "off"},
                     new String[]{"Aktiv (Anzeigen wenn Musik läuft)", "Aus"}));
+            list.add(new DetailRowSpec("Spotify Screensaver-Sperre", "spotifyscreensaver",
+                    new String[]{"on", "off"},
+                    new String[]{"Aktiv (Bildschirm bleibt an bei Musik)", "Aus (Normaler Screensaver)"}));
             list.add(new DetailRowSpec("Widget-Breite (◄ Schmaler / Breiter ►)", "slider.spotWidth",
                     260, 650, config.spotWidth,
                     config.spotWidth + "px"));

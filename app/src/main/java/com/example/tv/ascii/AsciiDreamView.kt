@@ -13,13 +13,11 @@ import android.view.SurfaceView
 import com.example.tv.ascii.scenes.AuroraFlowScene
 import com.example.tv.ascii.scenes.BeachSunsetScene
 import com.example.tv.ascii.scenes.CampfireForestScene
-import com.example.tv.ascii.scenes.ForestScene
 import com.example.tv.ascii.scenes.KoiScene
-import com.example.tv.ascii.scenes.MountainPanoramaScene
 import com.example.tv.ascii.scenes.NightHarborScene
+import com.example.tv.ascii.scenes.PhotoAsciiScene
 import com.example.tv.ascii.scenes.PineCanopyScene
 import com.example.tv.ascii.scenes.RainWindowScene
-import com.example.tv.ascii.scenes.SakuraScene
 import com.example.tv.ascii.scenes.SnowlightScene
 import com.example.tv.ascii.scenes.WavesScene
 import java.text.SimpleDateFormat
@@ -44,15 +42,19 @@ class AsciiDreamView @JvmOverloads constructor(
         WavesScene(),
         KoiScene(),
         BeachSunsetScene(),
-        MountainPanoramaScene(),
-        SakuraScene(),
         SnowlightScene(),
         AuroraFlowScene(),
         NightHarborScene(),
         CampfireForestScene(),
-        ForestScene(),
         PineCanopyScene(),
-        RainWindowScene()
+        RainWindowScene(),
+        PhotoAsciiScene(context, "ascii_photos/sakura_photo.jpg", "photo_sakura", "Kirschblüte", PhotoAsciiScene.MotionStyle.PETALS),
+        PhotoAsciiScene(context, "ascii_photos/snow_peaks.jpg", "photo_peaks", "Schneegipfel", PhotoAsciiScene.MotionStyle.SNOW_MIST),
+        PhotoAsciiScene(context, "ascii_photos/misty_lake_forest.jpg", "photo_lake_forest", "Nebelsee & Wald", PhotoAsciiScene.MotionStyle.WATER_MIST),
+        PhotoAsciiScene(context, "ascii_photos/green_forest.jpg", "photo_forest", "Grüner Wald", PhotoAsciiScene.MotionStyle.FIREFLIES_WIND),
+        PhotoAsciiScene(context, "ascii_photos/landscape_1.jpg", "photo_land_1", "Landschaft I", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
+        PhotoAsciiScene(context, "ascii_photos/landscape_2.jpg", "photo_land_2", "Landschaft II", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
+        PhotoAsciiScene(context, "ascii_photos/landscape_3.jpg", "photo_land_3", "Landschaft III", PhotoAsciiScene.MotionStyle.MIST_DRIFT)
     )
 
     @Volatile
