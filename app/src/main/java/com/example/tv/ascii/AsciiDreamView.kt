@@ -29,6 +29,7 @@ import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * High-FPS, high-detail SurfaceView ASCII renderer using a pre-rasterized
@@ -116,6 +117,28 @@ class AsciiDreamView @JvmOverloads constructor(
 
     // Target 60 FPS
     private val frameIntervalMs = 16L
+
+    // Shuffled deck state for random non-repeating scene order
+    private val rng = Random(System.nanoTime())
+    private var currentCycleIndex = -1
+    private var currentOrder = IntArray(scenes.size) { it }
+    private var nextOrder = IntArray(scenes.size) { it }
+
+    private fun shuffleDeck(avoidFirst: Int): IntArray {
+        val arr = IntArray(scenes.size) { it }
+        for (i in arr.size - 1 downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = arr[i]
+            arr[i] = arr[j]
+            arr[j] = tmp
+        }
+        if (arr.size > 1 && arr[0] == avoidFirst) {
+            val tmp = arr[0]
+            arr[0] = arr[1]
+            arr[1] = tmp
+        }
+        return arr
+    }
 
     init {
         holder.addCallback(this)
@@ -279,8 +302,23 @@ class AsciiDreamView @JvmOverloads constructor(
             val transDur = curSettings.transitionDurationSec.toDouble().coerceIn(2.0, sceneDur * 0.45)
 
             val cyclePos = elapsedSec / sceneDur
-            val sceneIdx = kotlin.math.floor(cyclePos).toInt().mod(scenes.size)
-            val nextIdx = (sceneIdx + 1) % scenes.size
+            val totalStep = kotlin.math.floor(cyclePos).toInt()
+            val n = scenes.size
+            val cycleIdx = totalStep / n
+            val posInDeck = totalStep % n
+
+            if (currentCycleIndex == -1) {
+                currentCycleIndex = cycleIdx
+                currentOrder = shuffleDeck(-1)
+                nextOrder = shuffleDeck(currentOrder[n - 1])
+            } else if (cycleIdx != currentCycleIndex) {
+                currentCycleIndex = cycleIdx
+                currentOrder = nextOrder
+                nextOrder = shuffleDeck(currentOrder[n - 1])
+            }
+
+            val sceneIdx = currentOrder[posInDeck]
+            val nextIdx = if (posInDeck + 1 < n) currentOrder[posInDeck + 1] else nextOrder[0]
             val timeInScene = elapsedSec % sceneDur
 
             val transitionStart = sceneDur - transDur
@@ -401,8 +439,8 @@ class AsciiDreamView @JvmOverloads constructor(
         val dateText = dateFormat.format(dateObj)
 
         val scale = curSettings.clockScale / 100f
-        clockPaint.textSize = (h * 0.052f * scale).coerceIn(20f, 160f)
-        datePaint.textSize = (h * 0.020f * scale).coerceIn(12f, 64f)
+        clockPaint.textSize = (h * 0.052f * scale).coerceIn(20f, 340f)
+        datePaint.textSize = (h * 0.020f * scale).coerceIn(12f, 130f)
 
         val align = when {
             curSettings.clockPosX <= 33 -> Paint.Align.LEFT

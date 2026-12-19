@@ -114,33 +114,33 @@ class AsciiPreviewActivity : Activity() {
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (!resizeMode) {
-                    applySettings(currentSettings.copy(clockPosX = (currentSettings.clockPosX - 3).coerceAtLeast(5)))
+                    applySettings(currentSettings.copy(clockPosX = (currentSettings.clockPosX - 2).coerceAtLeast(5)))
                 } else {
-                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale - 5).coerceAtLeast(50)))
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale - 10).coerceAtLeast(50)))
                 }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (!resizeMode) {
-                    applySettings(currentSettings.copy(clockPosX = (currentSettings.clockPosX + 3).coerceAtMost(95)))
+                    applySettings(currentSettings.copy(clockPosX = (currentSettings.clockPosX + 2).coerceAtMost(95)))
                 } else {
-                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale + 5).coerceAtMost(200)))
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale + 10).coerceAtMost(350)))
                 }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
                 if (!resizeMode) {
-                    applySettings(currentSettings.copy(clockPosY = (currentSettings.clockPosY - 3).coerceAtLeast(8)))
+                    applySettings(currentSettings.copy(clockPosY = (currentSettings.clockPosY - 2).coerceAtLeast(8)))
                 } else {
-                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale + 5).coerceAtMost(200)))
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale + 10).coerceAtMost(350)))
                 }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (!resizeMode) {
-                    applySettings(currentSettings.copy(clockPosY = (currentSettings.clockPosY + 3).coerceAtMost(95)))
+                    applySettings(currentSettings.copy(clockPosY = (currentSettings.clockPosY + 2).coerceAtMost(95)))
                 } else {
-                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale - 5).coerceAtLeast(50)))
+                    applySettings(currentSettings.copy(clockScale = (currentSettings.clockScale - 10).coerceAtLeast(50)))
                 }
                 return true
             }

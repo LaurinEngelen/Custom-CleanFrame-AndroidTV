@@ -1407,30 +1407,34 @@ public class NativeHomeView extends View {
                     new String[]{"open"},
                     new String[]{"Android TV Systemeinstellungen öffnen"}));
         } else if ("ascii".equals(group)) {
+            com.example.tv.ascii.DreamSettings asciiCfg = com.example.tv.ascii.DreamPreferences.load(activity);
             list.add(new DetailRowSpec("Bildschirmschoner (Standby)", "action.screensaver",
                     new String[]{"ascii", "google"},
                     new String[]{"ASCII Art (CleanFrame)", "Google TV Standard"}));
             list.add(new DetailRowSpec("Live-Vorschau", "action.asciisettings",
                     new String[]{"open"},
-                    new String[]{"ASCII Art Vorschau starten"}));
+                    new String[]{"Vorschau starten (Uhr per Pfeiltasten verschieben)"}));
             list.add(new DetailRowSpec("Helligkeit im Standby", "ascii.brightness",
                     new String[]{"55", "70", "85", "100", "120"},
                     new String[]{"55%", "70%", "85%", "100%", "120%"}));
             list.add(new DetailRowSpec("Bewegungstempo", "ascii.speed",
                     new String[]{"slow", "calm", "normal"},
                     new String[]{"Sehr ruhig", "Ruhig", "Normal"}));
-            list.add(new DetailRowSpec("Szenenwechsel (12 Szenen)", "ascii.duration",
-                    new String[]{"30", "45", "60", "90"},
-                    new String[]{"30 Sek.", "45 Sek.", "60 Sek.", "90 Sek."}));
+            list.add(new DetailRowSpec("Szenenwechsel (Zufällig, 12 Szenen)", "ascii.duration",
+                    new String[]{"30", "90", "300", "600", "3600"},
+                    new String[]{"30 Sek.", "90 Sek.", "5 Min.", "10 Min.", "1 Std."}));
             list.add(new DetailRowSpec("Uhrzeit & Datum", "ascii.clock",
                     new String[]{"on", "off"},
                     new String[]{"An", "Aus"}));
-            list.add(new DetailRowSpec("Uhrzeit-Größe", "ascii.clockscale",
-                    new String[]{"75", "100", "125", "150"},
-                    new String[]{"75%", "100%", "125%", "150%"}));
-            list.add(new DetailRowSpec("Uhrzeit-Position", "ascii.clockpos",
-                    new String[]{"tl", "tr", "bl", "br"},
-                    new String[]{"Oben Links", "Oben Rechts", "Unten Links", "Unten Rechts"}));
+            list.add(new DetailRowSpec("Uhrzeit-Größe (◄ Kleiner / Größer ►)", "slider.asciiClockScale",
+                    50, 350, asciiCfg.getClockScale(),
+                    asciiCfg.getClockScale() == 100 ? "100% (Standard)" : asciiCfg.getClockScale() + "%"));
+            list.add(new DetailRowSpec("Uhrzeit X-Position (◄ Links / Rechts ►)", "slider.asciiClockPosX",
+                    5, 95, asciiCfg.getClockPosX(),
+                    asciiCfg.getClockPosX() + "%"));
+            list.add(new DetailRowSpec("Uhrzeit Y-Position (◄ Hoch / Runter ►)", "slider.asciiClockPosY",
+                    8, 95, asciiCfg.getClockPosY(),
+                    asciiCfg.getClockPosY() + "%"));
         } else if ("spotify".equals(group)) {
             list.add(new DetailRowSpec("Spotify „Gerade läuft“ auf Homescreen", "spotifywidget",
                     new String[]{"on", "off"},
@@ -2006,6 +2010,8 @@ public class NativeHomeView extends View {
                     config.spotPosY = Math.max(5, Math.min(95, config.spotPosY + dir * 2));
                 } else if ("slider.spotScale".equals(cur.axis)) {
                     config.spotScale = Math.max(50, Math.min(160, config.spotScale + dir * 5));
+                } else if (cur.axis.startsWith("slider.ascii")) {
+                    com.example.tv.ascii.DreamPreferences.adjustSlider(activity, cur.axis, dir);
                 }
                 config.save(activity);
                 focusInitialized = false;
@@ -2187,6 +2193,9 @@ public class NativeHomeView extends View {
                     else if ("slider.spotPosY".equals(spec.axis)) config.spotPosY = 18;
                     else if ("slider.spotWidth".equals(spec.axis)) config.spotWidth = 380;
                     else if ("slider.spotScale".equals(spec.axis)) config.spotScale = 100;
+                    else if (spec.axis.startsWith("slider.ascii")) {
+                        com.example.tv.ascii.DreamPreferences.resetSlider(activity, spec.axis);
+                    }
                     config.save(activity);
                     focusInitialized = false;
                     invalidate();

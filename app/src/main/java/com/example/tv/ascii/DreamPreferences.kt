@@ -9,7 +9,7 @@ import android.content.SharedPreferences
 data class DreamSettings(
     val brightness: Float = 0.85f,
     val speed: Float = 0.75f,
-    val sceneDurationSec: Int = 45,
+    val sceneDurationSec: Int = 90,
     val transitionDurationSec: Int = 8,
     val showClock: Boolean = true,
     val clockScale: Int = 100,
@@ -36,10 +36,10 @@ object DreamPreferences {
         return DreamSettings(
             brightness = p.getFloat(KEY_BRIGHTNESS, 0.85f).coerceIn(0.30f, 1.25f),
             speed = p.getFloat(KEY_SPEED, 0.75f).coerceIn(0.3f, 1.5f),
-            sceneDurationSec = p.getInt(KEY_SCENE_DURATION, 45).coerceIn(20, 180),
+            sceneDurationSec = p.getInt(KEY_SCENE_DURATION, 90).coerceIn(20, 7200),
             transitionDurationSec = 8,
             showClock = p.getBoolean(KEY_SHOW_CLOCK, true),
-            clockScale = p.getInt(KEY_CLOCK_SCALE, 100).coerceIn(50, 200),
+            clockScale = p.getInt(KEY_CLOCK_SCALE, 100).coerceIn(50, 350),
             clockPosX = p.getInt(KEY_CLOCK_POS_X, 95).coerceIn(5, 95),
             clockPosY = p.getInt(KEY_CLOCK_POS_Y, 92).coerceIn(8, 95)
         )
@@ -50,9 +50,9 @@ object DreamPreferences {
         prefs(context).edit()
             .putFloat(KEY_BRIGHTNESS, settings.brightness.coerceIn(0.30f, 1.25f))
             .putFloat(KEY_SPEED, settings.speed.coerceIn(0.3f, 1.5f))
-            .putInt(KEY_SCENE_DURATION, settings.sceneDurationSec.coerceIn(20, 180))
+            .putInt(KEY_SCENE_DURATION, settings.sceneDurationSec.coerceIn(20, 7200))
             .putBoolean(KEY_SHOW_CLOCK, settings.showClock)
-            .putInt(KEY_CLOCK_SCALE, settings.clockScale.coerceIn(50, 200))
+            .putInt(KEY_CLOCK_SCALE, settings.clockScale.coerceIn(50, 350))
             .putInt(KEY_CLOCK_POS_X, settings.clockPosX.coerceIn(5, 95))
             .putInt(KEY_CLOCK_POS_Y, settings.clockPosY.coerceIn(8, 95))
             .apply()
@@ -74,20 +74,14 @@ object DreamPreferences {
                 s.speed < 0.90f -> "calm"
                 else -> "normal"
             }
-            "ascii.duration" -> s.sceneDurationSec.toString()
+            "ascii.duration" -> when {
+                s.sceneDurationSec <= 60 -> "30"
+                s.sceneDurationSec <= 180 -> "90"
+                s.sceneDurationSec <= 450 -> "300"
+                s.sceneDurationSec <= 1200 -> "600"
+                else -> "3600"
+            }
             "ascii.clock" -> if (s.showClock) "on" else "off"
-            "ascii.clockscale" -> when {
-                s.clockScale < 88 -> "75"
-                s.clockScale < 112 -> "100"
-                s.clockScale < 138 -> "125"
-                else -> "150"
-            }
-            "ascii.clockpos" -> when {
-                s.clockPosX < 50 && s.clockPosY < 50 -> "tl"
-                s.clockPosX >= 50 && s.clockPosY < 50 -> "tr"
-                s.clockPosX < 50 && s.clockPosY >= 50 -> "bl"
-                else -> "br"
-            }
             else -> ""
         }
     }
@@ -104,15 +98,32 @@ object DreamPreferences {
                     else -> 0.75f
                 }
             )
-            "ascii.duration" -> s.copy(sceneDurationSec = value.toIntOrNull() ?: 45)
+            "ascii.duration" -> s.copy(sceneDurationSec = value.toIntOrNull() ?: 90)
             "ascii.clock" -> s.copy(showClock = value == "on")
-            "ascii.clockscale" -> s.copy(clockScale = value.toIntOrNull() ?: 100)
-            "ascii.clockpos" -> when (value) {
-                "tl" -> s.copy(clockPosX = 6, clockPosY = 12)
-                "tr" -> s.copy(clockPosX = 95, clockPosY = 12)
-                "bl" -> s.copy(clockPosX = 6, clockPosY = 92)
-                else -> s.copy(clockPosX = 95, clockPosY = 92)
-            }
+            else -> s
+        }
+        save(context, updated)
+    }
+
+    @JvmStatic
+    fun adjustSlider(context: Context, axis: String, dir: Int) {
+        val s = load(context)
+        val updated = when (axis) {
+            "slider.asciiClockScale" -> s.copy(clockScale = (s.clockScale + dir * 10).coerceIn(50, 350))
+            "slider.asciiClockPosX" -> s.copy(clockPosX = (s.clockPosX + dir * 3).coerceIn(5, 95))
+            "slider.asciiClockPosY" -> s.copy(clockPosY = (s.clockPosY + dir * 3).coerceIn(8, 95))
+            else -> s
+        }
+        save(context, updated)
+    }
+
+    @JvmStatic
+    fun resetSlider(context: Context, axis: String) {
+        val s = load(context)
+        val updated = when (axis) {
+            "slider.asciiClockScale" -> s.copy(clockScale = 100)
+            "slider.asciiClockPosX" -> s.copy(clockPosX = 95)
+            "slider.asciiClockPosY" -> s.copy(clockPosY = 92)
             else -> s
         }
         save(context, updated)
