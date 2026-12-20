@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
 
     private CleanConfig config;
     private NativeHomeView homeView;
+    private static java.lang.ref.WeakReference<MainActivity> activeInstance;
+    private boolean isResumedState = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -555,8 +557,12 @@ public class MainActivity extends Activity {
 
     public void openAsciiDreamSettings() {
         try {
+            if (homeView != null) {
+                com.example.tv.ascii.IntroSnapshotHolder.captureView(homeView);
+            }
             Intent intent = new Intent(this, AsciiPreviewActivity.class);
             startActivity(intent);
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         } catch (Throwable t) {
             android.widget.Toast.makeText(this, "Vorschau konnte nicht gestartet werden.", android.widget.Toast.LENGTH_SHORT).show();
         }
@@ -644,9 +650,18 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    public static void captureIfCurrentlyResumed() {
+        MainActivity act = activeInstance != null ? activeInstance.get() : null;
+        if (act != null && act.isResumedState && act.homeView != null) {
+            com.example.tv.ascii.IntroSnapshotHolder.captureView(act.homeView);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        isResumedState = true;
+        activeInstance = new java.lang.ref.WeakReference<>(this);
         ensureCastReceiverStarted();
         SpotifyNowPlayingManager.refreshSessions(this);
         if (homeView != null) {
@@ -654,6 +669,15 @@ public class MainActivity extends Activity {
             homeView.resetIdleTimer();
             homeView.invalidate();
         }
+    }
+
+    @Override
+    protected void onPause() {
+        if (isResumedState && homeView != null) {
+            com.example.tv.ascii.IntroSnapshotHolder.captureView(homeView);
+        }
+        isResumedState = false;
+        super.onPause();
     }
 
     private void ensureCastReceiverStarted() {

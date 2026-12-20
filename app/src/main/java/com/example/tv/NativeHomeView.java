@@ -330,6 +330,44 @@ public class NativeHomeView extends View {
         }
     }
 
+    /**
+     * Draws ONLY the pure CleanFrame background (wallpaper photo or light/dark backdrop)
+     * without old clock, Spotify widget, App Dock, utility icons, scrims, or settings sheets,
+     * for seamless screensaver ASCII transformation.
+     */
+    public void drawCleanIntroBackground(Canvas canvas) {
+        int cw = canvas.getWidth();
+        int ch = canvas.getHeight();
+        if (cw <= 0 || ch <= 0) return;
+        canvas.save();
+        canvas.scale(cw / 1920f, ch / 1080f);
+        if ("light".equals(config.bg)) {
+            canvas.drawColor(Color.parseColor("#F3EFEA"));
+            canvas.restore();
+            return;
+        }
+        if ("dark".equals(config.bg)) {
+            canvas.drawColor(Color.parseColor("#0D0F12"));
+            canvas.restore();
+            return;
+        }
+        int safeArtIdx = (artWallIdx >= 0 && artWallIdx < CleanConfig.WALLS.length) ? artWallIdx : 0;
+        String wallId = (screen == SCREEN_ART) ? CleanConfig.WALLS[safeArtIdx].id : config.wall;
+        Bitmap wallBmp = CleanAssets.getWallpaperCached(activity, wallId, postInvalidateRunnable);
+        if (wallBmp == null || wallBmp.isRecycled()) {
+            wallBmp = CleanAssets.loadWallpaperSync(activity, wallId);
+        }
+        if (wallBmp != null && !wallBmp.isRecycled()) {
+            Rect sRect = new Rect(0, 0, wallBmp.getWidth(), wallBmp.getHeight());
+            Rect dRect = new Rect(0, 0, 1920, 1080);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            canvas.drawBitmap(wallBmp, sRect, dRect, p);
+        } else {
+            canvas.drawColor(Color.parseColor("#12151A"));
+        }
+        canvas.restore();
+    }
+
     private void drawArtModeOverlay(Canvas canvas) {
         long now = System.currentTimeMillis();
         if (now < artCaptionUntilMs) {

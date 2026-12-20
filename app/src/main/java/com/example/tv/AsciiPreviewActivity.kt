@@ -34,6 +34,9 @@ class AsciiPreviewActivity : Activity() {
     private val hideHudRunnable = Runnable {
         hudText?.animate()?.alpha(0f)?.setDuration(400L)?.start()
     }
+    private val showIntroHudRunnable = Runnable {
+        showHud()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,8 +86,8 @@ class AsciiPreviewActivity : Activity() {
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
             )
 
+        hud.alpha = 0f
         view.setOnClickListener { finish() }
-        showHud()
     }
 
     override fun onResume() {
@@ -92,16 +95,34 @@ class AsciiPreviewActivity : Activity() {
         currentSettings = DreamPreferences.load(this)
         dreamView?.setLiveSettings(currentSettings)
         dreamView?.startAnimation()
-        showHud()
+        hudText?.animate()?.cancel()
+        hudText?.alpha = 0f
+        handler.removeCallbacks(hideHudRunnable)
+        handler.removeCallbacks(showIntroHudRunnable)
+        handler.postDelayed(showIntroHudRunnable, 6600L)
     }
 
     override fun onPause() {
         handler.removeCallbacks(hideHudRunnable)
+        handler.removeCallbacks(showIntroHudRunnable)
         dreamView?.stopAnimation()
         super.onPause()
     }
 
+    override fun finish() {
+        super.finish()
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER ||
+            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+            keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+        ) {
+            handler.removeCallbacks(showIntroHudRunnable)
+            dreamView?.revealClockImmediately()
+        }
         when (keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                 finish()

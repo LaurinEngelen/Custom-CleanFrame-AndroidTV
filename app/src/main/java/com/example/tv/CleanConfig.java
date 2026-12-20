@@ -28,16 +28,13 @@ public class CleanConfig {
     public static final WallInfo[] WALLS = new WallInfo[]{
             new WallInfo("misty", "Misty coast", true),
             new WallInfo("alpine", "Alpine lake", false),
-            new WallInfo("amber", "Amber dunes", false),
             new WallInfo("bridge", "Golden Gate mist", true),
             new WallInfo("cove", "Quiet cove", false),
             new WallInfo("forest", "Redwood canopy", false),
-            new WallInfo("goldcoast", "Gold Coast surf", true),
             new WallInfo("golden", "Golden hills", true),
             new WallInfo("mint", "Mint glacier", true),
             new WallInfo("night", "Night peaks", false),
             new WallInfo("peaks", "Granite peaks", false),
-            new WallInfo("ridge", "Blue ridge", false),
             new WallInfo("summit", "Winter summit", true),
             new WallInfo("sydney", "Sydney harbour", false),
             new WallInfo("valley", "Yosemite valley", false)
@@ -95,6 +92,9 @@ public class CleanConfig {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         c.bg = sp.getString("bg", "photo");
         c.wall = sp.getString("wall", "misty");
+        if ("amber".equals(c.wall) || "goldcoast".equals(c.wall) || "ridge".equals(c.wall)) {
+            c.wall = "misty";
+        }
         c.mode = sp.getString("mode", "fixed");
         c.layout = sp.getString("layout", "dock");
         c.dockPosX = clamp(sp.getInt("dockPosX", 50), 0, 100);

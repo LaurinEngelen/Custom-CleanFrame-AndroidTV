@@ -13,9 +13,10 @@ class AsciiDreamService : DreamService() {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        MainActivity.captureIfCurrentlyResumed()
         isInteractive = false
         isFullscreen = true
-        isScreenBright = false
+        isScreenBright = true
 
         val view = AsciiDreamView(this).apply {
             layoutParams = ViewGroup.LayoutParams(

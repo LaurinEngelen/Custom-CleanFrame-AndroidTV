@@ -21,12 +21,10 @@ import android.view.View
 import android.widget.FrameLayout
 import com.example.tv.ascii.scenes.AuroraFlowScene
 import com.example.tv.ascii.scenes.BeachSunsetScene
-import com.example.tv.ascii.scenes.CampfireForestScene
 import com.example.tv.ascii.scenes.KoiScene
 import com.example.tv.ascii.scenes.NightHarborScene
 import com.example.tv.ascii.scenes.PhotoAsciiScene
 import com.example.tv.ascii.scenes.PineCanopyScene
-import com.example.tv.ascii.scenes.RainWindowScene
 import com.example.tv.ascii.scenes.SnowlightScene
 import com.example.tv.ascii.scenes.WavesScene
 import java.nio.ByteBuffer
@@ -37,7 +35,9 @@ import java.util.Date
 import java.util.Locale
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
@@ -105,12 +105,31 @@ class AsciiDreamView @JvmOverloads constructor(
     }
 
     fun startAnimation() {
+        val introSource = IntroSnapshotHolder.consumeIntroSource(context)
+        renderer.prepareIntro(introSource)
         glView.onResume()
+        clockOverlay.animate().cancel()
+        if (introSource != null) {
+            clockOverlay.alpha = 0f
+            clockOverlay.animate()
+                .alpha(1f)
+                .setStartDelay(5600L)
+                .setDuration(1800L)
+                .start()
+        } else {
+            clockOverlay.alpha = 1f
+        }
         mainHandler.removeCallbacks(clockTickRunnable)
         mainHandler.post(clockTickRunnable)
     }
 
+    fun revealClockImmediately() {
+        clockOverlay.animate().cancel()
+        clockOverlay.alpha = 1f
+    }
+
     fun stopAnimation() {
+        clockOverlay.animate().cancel()
         mainHandler.removeCallbacks(clockTickRunnable)
         glView.onPause()
     }
@@ -244,16 +263,18 @@ class AsciiDreamView @JvmOverloads constructor(
             SnowlightScene(),
             AuroraFlowScene(),
             NightHarborScene(),
-            CampfireForestScene(),
             PineCanopyScene(),
-            RainWindowScene(),
             PhotoAsciiScene(context, "ascii_photos/sakura_photo.jpg", "photo_sakura", "Kirschblüte", PhotoAsciiScene.MotionStyle.PETALS),
             PhotoAsciiScene(context, "ascii_photos/snow_peaks.jpg", "photo_peaks", "Schneegipfel", PhotoAsciiScene.MotionStyle.SNOW_MIST),
             PhotoAsciiScene(context, "ascii_photos/misty_lake_forest.jpg", "photo_lake_forest", "Nebelsee & Wald", PhotoAsciiScene.MotionStyle.WATER_MIST),
             PhotoAsciiScene(context, "ascii_photos/green_forest.jpg", "photo_forest", "Grüner Wald", PhotoAsciiScene.MotionStyle.FIREFLIES_WIND),
             PhotoAsciiScene(context, "ascii_photos/landscape_1.jpg", "photo_land_1", "Landschaft I", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
             PhotoAsciiScene(context, "ascii_photos/landscape_2.jpg", "photo_land_2", "Landschaft II", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
-            PhotoAsciiScene(context, "ascii_photos/landscape_3.jpg", "photo_land_3", "Landschaft III", PhotoAsciiScene.MotionStyle.MIST_DRIFT)
+            PhotoAsciiScene(context, "ascii_photos/landscape_3.jpg", "photo_land_3", "Landschaft III", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
+            PhotoAsciiScene(context, "ascii_photos/landscape_4.jpg", "photo_land_4", "Landschaft IV", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
+            PhotoAsciiScene(context, "ascii_photos/evening_rocks.jpg", "photo_rocks", "Abendfelsen", PhotoAsciiScene.MotionStyle.MIST_DRIFT),
+            PhotoAsciiScene(context, "ascii_photos/landscape_5.jpg", "photo_land_5", "Stadt bei Nacht", PhotoAsciiScene.MotionStyle.CITY_NIGHT),
+            PhotoAsciiScene(context, "ascii_photos/alpine_lake.jpg", "photo_alpine_lake", "Bergsee & Gipfel", PhotoAsciiScene.MotionStyle.WATER_MIST)
         )
 
         @Volatile
@@ -295,14 +316,37 @@ class AsciiDreamView @JvmOverloads constructor(
         private var aTexLoc = 0
         private var uGridTexLoc = 0
         private var uAtlasTexLoc = 0
+        private var uIntroTexLoc = 0
         private var uGridSizeLoc = 0
         private var uScreenOffsetLoc = 0
         private var uGridScaleLoc = 0
+        private var uIntroBgAlphaLoc = 0
 
         private var gridTexId = 0
         private var atlasTexId = 0
+        private var introTexId = 0
         private var gridBuffer: ByteBuffer = ByteBuffer.allocateDirect(4)
         private var gridBytes: ByteArray = ByteArray(4)
+
+        // Thread-safe 2-stage intro state
+        private val introLock = Any()
+        private var pendingIntroSource: IntroSnapshotHolder.IntroSource? = null
+        private var introActive = false
+        private var sessionHadIntro = false
+        private var introIsLiveScreen = false
+        private var introUploaded = false
+        private var introStartMs = 0L
+        private var introGridCols = -1
+        private var introGridRows = -1
+        private var introR = IntArray(0)
+        private var introG = IntArray(0)
+        private var introB = IntArray(0)
+        private var introLuma = FloatArray(0)
+        private var introCharHints = CharArray(0)
+        private var introIsNight = false
+        private var introAppearAt = FloatArray(0)
+        private val introCrystallizeSec = 6.00
+        private val introTotalSec = 44.00 // recalculated dynamically per frame from sceneHoldSec + transDur
 
         private val quadBuffer: FloatBuffer = ByteBuffer
             .allocateDirect(16 * 4)
@@ -339,6 +383,94 @@ class AsciiDreamView @JvmOverloads constructor(
             return arr
         }
 
+        fun prepareIntro(source: IntroSnapshotHolder.IntroSource?) {
+            synchronized(introLock) {
+                pendingIntroSource = source
+                introActive = source != null
+                sessionHadIntro = source != null
+                introIsLiveScreen = source?.isLiveScreen ?: false
+                introUploaded = false
+                introStartMs = 0L
+                introGridCols = -1
+                introGridRows = -1
+            }
+        }
+
+        private fun ensureIntroPreparedOnGlThread(nowMs: Long) {
+            val source: IntroSnapshotHolder.IntroSource
+            val needUpload: Boolean
+            val needGrid: Boolean
+            synchronized(introLock) {
+                if (!introActive) return
+                source = pendingIntroSource ?: return
+                needUpload = !introUploaded
+                needGrid = introGridCols != cols || introGridRows != rows
+                if (!needUpload && !needGrid) return
+            }
+
+            val bmp = source.bitmap
+            if (bmp.isRecycled) {
+                synchronized(introLock) {
+                    introActive = false
+                    pendingIntroSource = null
+                }
+                return
+            }
+
+            if (needUpload && introTexId != 0) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, introTexId)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+            }
+
+            if (needGrid) {
+                val cCount = cols.coerceAtLeast(1)
+                val rCount = rows.coerceAtLeast(1)
+                val conv = PhotoAsciiConverter.convert(bmp, cCount, rCount, architecturalNightMode = false)
+                val n = cCount * rCount
+                val outAppear = FloatArray(n)
+
+                for (y in 0 until rCount) {
+                    val rowOff = y * cCount
+                    val ny = y.toDouble() / rCount
+                    for (x in 0 until cCount) {
+                        val i = rowOff + x
+                        val nx = x.toDouble() / cCount
+                        val edgeBoost = conv.edgeMag[i] * 1.4
+                        val lumaPriority = (1.0 - conv.luma[i]) * 0.36
+                        val noise = AsciiMath.hash2D(x, y, 733).toDouble() * 0.38
+                        val radial = hypot((nx - 0.5) * 1.3, ny - 0.5) * 0.22
+                        val rawOrder = (lumaPriority + noise + radial - edgeBoost * 0.26).coerceIn(0.0, 1.0)
+                        outAppear[i] = (0.40 + rawOrder * 4.80).toFloat()
+                    }
+                }
+
+                synchronized(introLock) {
+                    introUploaded = true
+                    introGridCols = cCount
+                    introGridRows = rCount
+                    introR = conv.r
+                    introG = conv.g
+                    introB = conv.b
+                    introLuma = conv.luma
+                    introCharHints = conv.charHints
+                    introIsNight = conv.isNight
+                    introAppearAt = outAppear
+                    if (introStartMs == 0L) {
+                        introStartMs = nowMs
+                        startTimeMs = nowMs
+                    }
+                }
+            } else if (needUpload) {
+                synchronized(introLock) {
+                    introUploaded = true
+                    if (introStartMs == 0L) {
+                        introStartMs = nowMs
+                        startTimeMs = nowMs
+                    }
+                }
+            }
+        }
+
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
@@ -359,13 +491,18 @@ class AsciiDreamView @JvmOverloads constructor(
                 varying vec2 vTexCoord;
                 uniform sampler2D uGridTex;
                 uniform sampler2D uAtlasTex;
+                uniform sampler2D uIntroTex;
                 uniform vec2 uGridSize;
                 uniform vec2 uScreenOffset;
                 uniform vec2 uGridScale;
+                uniform float uIntroBgAlpha;
                 void main() {
+                    vec3 bgCol = (uIntroBgAlpha > 0.001)
+                        ? texture2D(uIntroTex, vTexCoord).rgb * uIntroBgAlpha
+                        : vec3(0.0);
                     vec2 gridPos = (vTexCoord - uScreenOffset) / uGridScale;
                     if (gridPos.x < 0.0 || gridPos.x >= 1.0 || gridPos.y < 0.0 || gridPos.y >= 1.0) {
-                        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                        gl_FragColor = vec4(bgCol, 1.0);
                         return;
                     }
                     vec2 cellCoord = gridPos * uGridSize;
@@ -375,14 +512,15 @@ class AsciiDreamView @JvmOverloads constructor(
                     vec4 cell = texture2D(uGridTex, gridUv);
                     float glyphIdx = floor(cell.a * 255.0 + 0.5);
                     if (glyphIdx > 94.5) {
-                        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                        gl_FragColor = vec4(bgCol, 1.0);
                         return;
                     }
                     float gx = mod(glyphIdx, 16.0);
                     float gy = floor(glyphIdx / 16.0);
                     vec2 atlasUv = vec2((gx + localUv.x) / 16.0, (gy + localUv.y) / 6.0);
                     float glyphAlpha = texture2D(uAtlasTex, atlasUv).a;
-                    gl_FragColor = vec4(cell.rgb * glyphAlpha, 1.0);
+                    vec3 cellBg = bgCol * 0.22;
+                    gl_FragColor = vec4(mix(cellBg, cell.rgb, glyphAlpha), 1.0);
                 }
             """.trimIndent()
 
@@ -397,17 +535,28 @@ class AsciiDreamView @JvmOverloads constructor(
             aTexLoc = GLES20.glGetAttribLocation(programId, "aTex")
             uGridTexLoc = GLES20.glGetUniformLocation(programId, "uGridTex")
             uAtlasTexLoc = GLES20.glGetUniformLocation(programId, "uAtlasTex")
+            uIntroTexLoc = GLES20.glGetUniformLocation(programId, "uIntroTex")
             uGridSizeLoc = GLES20.glGetUniformLocation(programId, "uGridSize")
             uScreenOffsetLoc = GLES20.glGetUniformLocation(programId, "uScreenOffset")
             uGridScaleLoc = GLES20.glGetUniformLocation(programId, "uGridScale")
+            uIntroBgAlphaLoc = GLES20.glGetUniformLocation(programId, "uIntroBgAlpha")
 
-            val textures = IntArray(2)
-            GLES20.glGenTextures(2, textures, 0)
+            val textures = IntArray(3)
+            GLES20.glGenTextures(3, textures, 0)
             gridTexId = textures[0]
             atlasTexId = textures[1]
+            introTexId = textures[2]
 
             setupTexture(gridTexId)
             setupTexture(atlasTexId)
+            setupLinearTexture(introTexId)
+            val blackPx = ByteBuffer.allocateDirect(4).apply { put(0); put(0); put(0); put(255.toByte()); position(0) }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, introTexId)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, blackPx)
+
+            synchronized(introLock) {
+                introUploaded = false
+            }
 
             startTimeMs = SystemClock.elapsedRealtime()
             fpsFrames = 0
@@ -479,11 +628,43 @@ class AsciiDreamView @JvmOverloads constructor(
 
             val curSettings = settings
             val nowMs = SystemClock.elapsedRealtime()
-            val elapsedSec = ((nowMs - startTimeMs) / 1000.0) * curSettings.speed
-            val sceneDur = curSettings.sceneDurationSec.toDouble().coerceAtLeast(15.0)
-            val transDur = curSettings.transitionDurationSec.toDouble().coerceIn(2.0, sceneDur * 0.45)
+            ensureIntroPreparedOnGlThread(nowMs)
 
-            val cyclePos = elapsedSec / sceneDur
+            val transDur = curSettings.transitionDurationSec.toDouble().coerceAtLeast(6.0)
+            val minDwellSec = 30.0
+            val sceneHoldSec = maxOf(minDwellSec, curSettings.sceneDurationSec.toDouble() - transDur)
+            val introHoldEndSec = introCrystallizeSec + sceneHoldSec
+            val introTotalEndSec = introHoldEndSec + transDur
+
+            var runningIntro = false
+            var introSec = introTotalEndSec
+            var introBgAlpha = 0f
+            var morphBase = 1f
+            synchronized(introLock) {
+                if (introActive && introStartMs > 0L && introLuma.size == cols * rows) {
+                    introSec = (nowMs - introStartMs) / 1000.0
+                    if (introSec < introTotalEndSec) {
+                        runningIntro = true
+                        introBgAlpha = if (introIsLiveScreen) {
+                            (1.0 - AsciiMath.smoothstep(0.35, introCrystallizeSec, introSec)).pow(1.20).toFloat()
+                        } else {
+                            (AsciiMath.smoothstep(0.0, 0.70, introSec) *
+                                (1.0 - AsciiMath.smoothstep(0.55, introCrystallizeSec, introSec)).pow(1.20) * 0.58).toFloat()
+                        }
+                        morphBase = ((introSec - introHoldEndSec) / transDur).coerceIn(0.0, 1.0).toFloat()
+                    } else {
+                        introActive = false
+                        pendingIntroSource = null
+                    }
+                }
+            }
+
+            val wallSec = (nowMs - startTimeMs) / 1000.0
+            val animSec = wallSec * curSettings.speed
+            val postIntroWallSec = (wallSec - if (sessionHadIntro) introTotalEndSec else 0.0).coerceAtLeast(0.0)
+            val sceneDur = sceneHoldSec + transDur
+
+            val cyclePos = postIntroWallSec / sceneDur
             val totalStep = kotlin.math.floor(cyclePos).toInt()
             val n = scenes.size
             val cycleIdx = totalStep / n
@@ -501,10 +682,10 @@ class AsciiDreamView @JvmOverloads constructor(
 
             val sceneIdx = currentOrder[posInDeck]
             val nextIdx = if (posInDeck + 1 < n) currentOrder[posInDeck + 1] else nextOrder[0]
-            val timeInScene = elapsedSec % sceneDur
+            val timeInScene = postIntroWallSec % sceneDur
 
-            val transitionStart = sceneDur - transDur
-            val isTransitioning = timeInScene >= transitionStart
+            val transitionStart = sceneHoldSec // ALWAYS >= 30.0 full wall-clock seconds!
+            val isTransitioning = !runningIntro && timeInScene >= transitionStart
             val baseBlend = if (isTransitioning) {
                 ((timeInScene - transitionStart) / transDur).toFloat().coerceIn(0f, 1f)
             } else {
@@ -514,18 +695,129 @@ class AsciiDreamView @JvmOverloads constructor(
             val sceneA = scenes[sceneIdx]
             val sceneB = scenes[nextIdx]
 
-            sceneA.prepareFrame(cols, rows, elapsedSec)
-            if (isTransitioning) {
-                sceneB.prepareFrame(cols, rows, elapsedSec)
+            sceneA.prepareFrame(cols, rows, animSec)
+            if (!runningIntro && isTransitioning) {
+                sceneB.prepareFrame(cols, rows, animSec)
             }
 
             val brightness = curSettings.brightness
             val buf = gridBytes
             var ptr = 0
+            val baseRamp = AsciiMath.DEFAULT_RAMP
+            val rampMax = baseRamp.length - 1
 
-            for (r in 0 until rows) {
+            if (runningIntro) {
+                val iR = introR
+                val iG = introG
+                val iB = introB
+                val iL = introLuma
+                val iCh = introCharHints
+                val iAp = introAppearAt
+                val isNightIntro = introIsNight
+                val tAnim = animSec * 0.38
+                for (r in 0 until rows) {
+                    val rowOff = r * cols
+                    val ny = r.toDouble() / rows
+                    for (c in 0 until cols) {
+                        val idx = rowOff + c
+                        val nx = c.toDouble() / cols
+                        val appearAt = iAp[idx]
+                        if (introSec < appearAt && morphBase <= 0f) {
+                            buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 255.toByte()
+                            continue
+                        }
+
+                        val cellAge = ((introSec - appearAt) / 0.65).coerceIn(0.0, 1.0).toFloat()
+                        val shimmer = 0.94f + 0.06f * sin(tAnim * 0.9 + nx * 5.0 + ny * 3.5).toFloat()
+                        var iInt = iL[idx] * (0.38f + 0.62f * cellAge) * shimmer
+                        var r0 = iR[idx]
+                        var g0 = iG[idx]
+                        var b0 = iB[idx]
+                        var iChar = if (cellAge < 0.45f && iCh[idx] != ' ') {
+                            var rIdx = (iL[idx].coerceIn(0f, 1f) * rampMax + 0.5f).toInt().coerceIn(0, rampMax)
+                            val sh = ((introSec * 8.0 + c * 3 + r * 5).toInt() % 3) - 1
+                            rIdx = (rIdx + sh).coerceIn(1, rampMax)
+                            baseRamp[rIdx]
+                        } else {
+                            iCh[idx]
+                        }
+
+                        // Subtle living atmosphere while holding the CleanFrame wallpaper ASCII scene
+                        if (cellAge >= 0.85f) {
+                            if (isNightIntro && ny < 0.45 && iInt <= 0.04f) {
+                                val sHash = AsciiMath.hash2D(c, r, 719)
+                                if (sHash > 0.986f) {
+                                    val tw = 0.45 + 0.55 * AsciiMath.waveSin(tAnim * 1.6 + sHash * 38.0)
+                                    iInt = (0.36 + 0.46 * tw).toFloat()
+                                    r0 = 218; g0 = 232; b0 = 255
+                                    iChar = if (sHash > 0.995f) '+' else '.'
+                                }
+                            } else if (!isNightIntro && ny in 0.25..0.72) {
+                                val mist = AsciiMath.fastFbm(nx * 1.1 - tAnim * 0.015, ny * 1.9 + 0.5)
+                                if (mist > 0.64) {
+                                    val mBoost = (mist - 0.64) * 0.42
+                                    r0 = (r0 + (214 - r0) * mBoost).toInt()
+                                    g0 = (g0 + (224 - g0) * mBoost).toInt()
+                                    b0 = (b0 + (236 - b0) * mBoost).toInt()
+                                    iInt = AsciiMath.clamp01(iInt + (mBoost * 0.14).toFloat())
+                                }
+                            }
+                        }
+
+                        val intensity: Float
+                        val cr: Int
+                        val cg: Int
+                        val cb: Int
+                        val ch: Char
+
+                        if (morphBase <= 0.001f) {
+                            intensity = iInt
+                            cr = r0; cg = g0; cb = b0
+                            ch = iChar
+                        } else {
+                            sceneA.sampleCell(c, r, cols, rows, animSec, sampleA)
+                            val waveOffset = (c.toFloat() / cols) * 0.28f +
+                                (r.toFloat() / rows) * 0.14f +
+                                0.06f * sin(c * 0.15 + r * 0.12).toFloat() +
+                                0.04f * cos(r * 0.21).toFloat()
+                            val localT = AsciiMath.smoothstep(
+                                ((morphBase * 1.48f) - waveOffset).coerceIn(0f, 1f)
+                            )
+                            intensity = AsciiMath.lerp(iInt, sampleA.intensity, localT)
+                            cr = AsciiMath.lerp(r0.toFloat(), sampleA.r.toFloat(), localT).toInt()
+                            cg = AsciiMath.lerp(g0.toFloat(), sampleA.g.toFloat(), localT).toInt()
+                            cb = AsciiMath.lerp(b0.toFloat(), sampleA.b.toFloat(), localT).toInt()
+                            ch = when {
+                                localT < 0.22f -> iChar
+                                localT > 0.78f && sampleA.charHint != '\u0000' -> sampleA.charHint
+                                else -> AsciiMath.charFromRamp(intensity)
+                            }
+                        }
+
+                        if (intensity <= 0.03f) {
+                            buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 255.toByte()
+                            continue
+                        }
+                        val maskIdx = ch.code - 32
+                        if (ch == ' ' || maskIdx !in 0 until 95) {
+                            buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 255.toByte()
+                            continue
+                        }
+                        val lutIdx = (intensity * 255f).toInt().coerceIn(0, 255)
+                        val alpha = (gammaLut[lutIdx] * brightness).toInt().coerceIn(0, 255)
+                        if (alpha < 10) {
+                            buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 0; buf[ptr++] = 255.toByte()
+                            continue
+                        }
+                        buf[ptr++] = ((cr * alpha) ushr 8).toByte()
+                        buf[ptr++] = ((cg * alpha) ushr 8).toByte()
+                        buf[ptr++] = ((cb * alpha) ushr 8).toByte()
+                        buf[ptr++] = maskIdx.toByte()
+                    }
+                }
+            } else for (r in 0 until rows) {
                 for (c in 0 until cols) {
-                    sceneA.sampleCell(c, r, cols, rows, elapsedSec, sampleA)
+                    sceneA.sampleCell(c, r, cols, rows, animSec, sampleA)
 
                     var intensity: Float
                     var cr: Int
@@ -548,7 +840,7 @@ class AsciiDreamView @JvmOverloads constructor(
                             AsciiMath.charFromRamp(intensity)
                         }
                     } else {
-                        sceneB.sampleCell(c, r, cols, rows, elapsedSec, sampleB)
+                        sceneB.sampleCell(c, r, cols, rows, animSec, sampleB)
 
                         val waveOffset = (c.toFloat() / cols) * 0.28f +
                             (r.toFloat() / rows) * 0.14f +
@@ -613,6 +905,11 @@ class AsciiDreamView @JvmOverloads constructor(
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTexId)
             GLES20.glUniform1i(uAtlasTexLoc, 1)
 
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, introTexId)
+            GLES20.glUniform1i(uIntroTexLoc, 2)
+
+            GLES20.glUniform1f(uIntroBgAlphaLoc, introBgAlpha)
             GLES20.glUniform2f(uGridSizeLoc, cols.toFloat(), rows.toFloat())
             GLES20.glUniform2f(uScreenOffsetLoc, startOffsetX / screenW, startOffsetY / screenH)
             GLES20.glUniform2f(uGridScaleLoc, (cols * glyphW).toFloat() / screenW, (rows * glyphH).toFloat() / screenH)
@@ -641,6 +938,14 @@ class AsciiDreamView @JvmOverloads constructor(
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+
+        private fun setupLinearTexture(texId: Int) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         }
